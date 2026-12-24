@@ -1,0 +1,656 @@
+import './styles.css';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { ChessRules, PIECE_LABELS, coordsToSquare } from './chess/rules.js';
+import { computeBestMove } from './chess/ai.js';
+import { SoundEngine } from './audio/soundEngine.js';
+import { buildSteppeWorld } from './scene/steppeWorld.js';
+import { ChessBoard3D, squareToWorldPos } from './scene/chessBoard3D.js';
+import { createWarriorPiece } from './scene/warriorFactory.js';
+import { GlbPieceManager } from './scene/glbLoader.js';
+import { BattleEffects } from './scene/battleEffects.js';
+import { CombatAnimator, updateWarriorIdle } from './scene/combatAnimator.js';
+
+// ---- Scene & Renderer ----
+const root = document.getElementById('canvas-root');
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 340);
+camera.position.set(0, 7.6, 14.8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+root.appendChild(renderer.domElement);
+
+// Build real-time PBR outdoor sky/meadow IBL environment map harmonized with KayKit vibrant fantasy meadow!
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+envScene.add(
+  new THREE.Mesh(
+    new THREE.SphereGeometry(20, 24, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: `varying vec3 vP; void main(){
+        vec3 d = normalize(vP);
+        vec3 ground = vec3(0.28, 0.44, 0.22);
+        vec3 horizon = vec3(0.95, 0.88, 0.72);
+        vec3 zenith = vec3(0.26, 0.56, 0.88);
+        vec3 col = d.y < 0.0 ? mix(horizon, ground, clamp(-d.y * 2.5, 0.0, 1.0))
+                             : mix(horizon, zenith, clamp(d.y * 1.5, 0.0, 1.0));
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+    })
+  )
+);
+const envSun = new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 12), new THREE.MeshBasicMaterial({ color: '#fff6d6' }));
+envSun.position.set(10, 8, -14);
+envScene.add(envSun);
+scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+pmrem.dispose();
+
+// Bright cheerful golden-hour kingdom lighting (warm sun + lush sky bounce + crisp cool rim!)
+const hemiLight = new THREE.HemisphereLight('#bae6fd', '#4e8a4a', 1.08);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight('#fff6dc', 2.30);
+sunLight.position.set(16, 22, 12);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 2;
+sunLight.shadow.camera.far = 64;
+const shadowBound = 14.5;
+sunLight.shadow.camera.left = -shadowBound;
+sunLight.shadow.camera.right = shadowBound;
+sunLight.shadow.camera.top = shadowBound;
+sunLight.shadow.camera.bottom = -shadowBound;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+
+const rimLight = new THREE.DirectionalLight('#93d5ff', 0.92);
+rimLight.position.set(-14, 12, -16);
+scene.add(rimLight);
+
+// Controls
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.maxPolarAngle = Math.PI * 0.46;
+controls.minPolarAngle = 0.16;
+controls.minDistance = 5.2;
+controls.maxDistance = 30;
+controls.target.set(0, 0.4, 0);
+
+// World, Board, VFX, Audio, GLB Loader
+const steppeWorld = buildSteppeWorld(scene);
+const board3D = new ChessBoard3D(scene);
+const effects = new BattleEffects(scene);
+const sound = new SoundEngine();
+const glbManager = new GlbPieceManager();
+
+const piecesGroup = new THREE.Group();
+scene.add(piecesGroup);
+
+// Camera animation state
+let camGoalPos = null;
+let camGoalTarget = null;
+let savedCamPos = null;
+let savedCamTarget = null;
+let orbitVictory = false;
+let gameStarted = false;
+let titleOrbitAngle = 0.35;
+
+// Chess & Game State
+const rules = new ChessRules();
+const pieceMeshes = new Map(); // square -> Object3D
+let gameMode = 'ai'; // 'ai' | 'pvp'
+let aiLevel = 'medium';
+let selectedSquare = null;
+let legalMoves = [];
+let busy = false;
+let showBadges = false;
+let flipped = false;
+let pendingPromotion = null; // { from, to }
+
+const battleBannerEl = document.getElementById('battle-banner');
+
+const animator = new CombatAnimator({
+  effects,
+  sound,
+  glbManager,
+  onCameraFocus: (pos, target) => {
+    savedCamPos = camera.position.clone();
+    savedCamTarget = controls.target.clone();
+    camGoalPos = pos;
+    camGoalTarget = target;
+  },
+  onCameraRelease: () => {
+    if (savedCamPos && savedCamTarget && !orbitVictory) {
+      camGoalPos = savedCamPos;
+      camGoalTarget = savedCamTarget;
+    }
+    savedCamPos = null;
+    savedCamTarget = null;
+  },
+  onBattleBanner: (text) => {
+    if (!text) {
+      battleBannerEl.classList.add('hidden');
+    } else {
+      battleBannerEl.textContent = text;
+      battleBannerEl.classList.remove('hidden');
+    }
+  },
+});
+
+// ---- Piece Sync ----
+function buildPiece(type, color) {
+  return glbManager.instantiate(type, color) || createWarriorPiece(type, color);
+}
+
+function clearPieces() {
+  for (const mesh of pieceMeshes.values()) {
+    glbManager.disposePiece(mesh);
+    piecesGroup.remove(mesh);
+  }
+  pieceMeshes.clear();
+}
+
+function spawnPiecesFromBoard() {
+  clearPieces();
+  const board = rules.getBoard();
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const cell = board[r][f];
+      if (!cell) continue;
+      const mesh = buildPiece(cell.type, cell.color);
+      const pos = squareToWorldPos(cell.square);
+      mesh.position.copy(pos);
+      if (mesh.userData.badge) mesh.userData.badge.visible = showBadges;
+      mesh.userData.square = cell.square;
+      piecesGroup.add(mesh);
+      pieceMeshes.set(cell.square, mesh);
+    }
+  }
+}
+
+function setBadgesVisible(visible) {
+  showBadges = visible;
+  for (const mesh of pieceMeshes.values()) {
+    if (mesh.userData.badge && !mesh.userData.fallen) {
+      mesh.userData.badge.visible = visible;
+    }
+  }
+}
+
+// ---- HUD Update ----
+function renderHud() {
+  const status = rules.getGameStatusText();
+  const turn = rules.getTurn();
+  const titleEl = document.getElementById('status-title');
+  const subEl = document.getElementById('status-sub');
+  const statusBox = document.getElementById('status-box');
+
+  titleEl.textContent = status.title;
+  subEl.textContent = status.subtitle || (turn === 'w' ? 'Chọn chiến binh Trắng để đi' : gameMode === 'ai' ? 'AI Hắc Thiết đang suy nghĩ...' : 'Chọn chiến binh Đen để đi');
+  statusBox.classList.toggle('check', status.code === 'CHECK' || status.code === 'CHECKMATE');
+
+  document.getElementById('chip-white').classList.toggle('active', turn === 'w' && !status.ended);
+  document.getElementById('chip-black').classList.toggle('active', turn === 'b' && !status.ended);
+
+  // Captured pieces
+  const { capturedByWhite, capturedByBlack } = rules.getCapturedPieces();
+  document.getElementById('cap-by-white').textContent = capturedByWhite.map((p) => PIECE_LABELS[p].symbolB).join(' ');
+  document.getElementById('cap-by-black').textContent = capturedByBlack.map((p) => PIECE_LABELS[p].symbolW).join(' ');
+
+  // Move list
+  const hist = rules.getHistory();
+  const listEl = document.getElementById('move-list');
+  listEl.innerHTML = '';
+  for (let i = 0; i < hist.length; i += 2) {
+    const row = document.createElement('div');
+    row.className = 'move-row';
+    row.innerHTML = `<span class="idx">${i / 2 + 1}.</span><span>${hist[i].san}</span><span>${hist[i + 1]?.san || ''}</span>`;
+    listEl.appendChild(row);
+  }
+  listEl.scrollTop = listEl.scrollHeight;
+
+  // Check highlight ring on king
+  if (rules.isCheck() || rules.isCheckmate()) {
+    board3D.setCheckSquare(rules.getKingSquare(turn));
+  } else {
+    board3D.setCheckSquare(null);
+  }
+
+  // Last move highlight
+  const last = hist[hist.length - 1];
+  board3D.setLastMove(last?.from || null, last?.to || null);
+}
+
+function showGameOver() {
+  const status = rules.getGameStatusText();
+  if (!status.ended) return;
+  document.getElementById('go-title').textContent = status.title;
+  document.getElementById('go-sub').textContent = status.subtitle;
+  document.getElementById('gameover-modal').classList.remove('hidden');
+}
+
+function setCameraPreset(preset) {
+  orbitVictory = false;
+  const side = flipped ? -1 : 1;
+  if (preset === 'top') {
+    camGoalPos = new THREE.Vector3(0, 20.5, side * 1.4);
+    camGoalTarget = new THREE.Vector3(0, 0, 0);
+  } else {
+    camGoalPos = new THREE.Vector3(0, 7.6, side * 14.8);
+    camGoalTarget = new THREE.Vector3(0, 0.6, 0);
+  }
+}
+
+// ---- Execute Legal Move with Full 3D Choreography ----
+async function executeMove(from, to, promotion = 'q') {
+  if (busy) return;
+  const preMovePiece = rules.getPieceAt(from);
+  if (!preMovePiece) return;
+
+  const move = rules.makeMove(from, to, promotion);
+  if (!move) return;
+
+  busy = true;
+  selectedSquare = null;
+  legalMoves = [];
+  board3D.clearSelection();
+  board3D.setHint(null, null);
+
+  const attackerMesh = pieceMeshes.get(from);
+  const fromPos = squareToWorldPos(from);
+  const toPos = squareToWorldPos(to);
+
+  // Resolve captured piece (note en passant removes pawn on adjacent rank!)
+  let capturedSquare = to;
+  if (move.flags.includes('e')) {
+    const rankOffset = move.color === 'w' ? -1 : 1;
+    const capFile = to.charCodeAt(0) - 97;
+    const capRank = parseInt(to[1], 10) - 1 + rankOffset;
+    capturedSquare = coordsToSquare(capFile, capRank);
+  }
+  const defenderMesh = move.captured ? pieceMeshes.get(capturedSquare) : null;
+
+  if (attackerMesh && defenderMesh) {
+    const atkName = PIECE_LABELS[move.piece].name;
+    const defName = PIECE_LABELS[move.captured].name;
+    await animator.playBattleCapture(attackerMesh, defenderMesh, fromPos, squareToWorldPos(capturedSquare), atkName, defName);
+    glbManager.disposePiece(defenderMesh);
+    piecesGroup.remove(defenderMesh);
+    pieceMeshes.delete(capturedSquare);
+    // If en passant, slide attacker cleanly into actual destination square `to`
+    if (capturedSquare !== to) {
+      await animator.walkTo(attackerMesh, squareToWorldPos(capturedSquare), toPos, 200, 0.04);
+      attackerMesh.position.copy(toPos);
+    }
+  } else if (attackerMesh) {
+    await animator.playMove(attackerMesh, fromPos, toPos);
+  }
+
+  pieceMeshes.delete(from);
+  if (attackerMesh) {
+    attackerMesh.position.copy(toPos);
+    attackerMesh.userData.square = to;
+    pieceMeshes.set(to, attackerMesh);
+  }
+
+  // Handle Castling Rook Movement!
+  if (move.flags.includes('k') || move.flags.includes('q')) {
+    const rankStr = move.color === 'w' ? '1' : '8';
+    const rookFrom = move.flags.includes('k') ? `h${rankStr}` : `a${rankStr}`;
+    const rookTo = move.flags.includes('k') ? `f${rankStr}` : `d${rankStr}`;
+    const rookMesh = pieceMeshes.get(rookFrom);
+    if (rookMesh) {
+      await animator.playMove(rookMesh, squareToWorldPos(rookFrom), squareToWorldPos(rookTo));
+      pieceMeshes.delete(rookFrom);
+      rookMesh.position.copy(squareToWorldPos(rookTo));
+      rookMesh.userData.square = rookTo;
+      pieceMeshes.set(rookTo, rookMesh);
+    }
+  }
+
+  // Handle Pawn Promotion Visual Upgrade!
+  if (move.promotion && attackerMesh) {
+    glbManager.disposePiece(attackerMesh);
+    piecesGroup.remove(attackerMesh);
+    const promotedMesh = buildPiece(move.promotion, move.color);
+    promotedMesh.position.copy(toPos);
+    promotedMesh.userData.square = to;
+    if (promotedMesh.userData.badge) promotedMesh.userData.badge.visible = showBadges;
+    piecesGroup.add(promotedMesh);
+    pieceMeshes.set(to, promotedMesh);
+    effects.spawnShockwave(toPos, '#fde047', 2.8);
+    effects.spawnSoulDissolve(toPos, '#fde047', 24);
+    sound.playPromote();
+  }
+
+  renderHud();
+
+  // Check / Checkmate Audio & Finale
+  if (rules.isCheckmate()) {
+    const defeatedKingSq = rules.getKingSquare(rules.getTurn());
+    const defeatedKing = pieceMeshes.get(defeatedKingSq);
+    sound.playVictoryFanfare();
+    orbitVictory = true;
+    if (defeatedKing) {
+      camGoalTarget = defeatedKing.position.clone().add(new THREE.Vector3(0, 1.0, 0));
+      await animator.playKingDefeat(defeatedKing);
+    }
+    busy = false;
+    setTimeout(showGameOver, 450);
+    return;
+  }
+
+  if (rules.isGameOver()) {
+    busy = false;
+    showGameOver();
+    return;
+  }
+
+  if (rules.isCheck()) {
+    sound.playCheckHorn();
+  }
+
+  busy = false;
+
+  // Trigger AI turn when playing vs AI
+  if (gameMode === 'ai' && rules.getTurn() === 'b' && !rules.isGameOver()) {
+    setTimeout(async () => {
+      if (busy || rules.isGameOver() || rules.getTurn() !== 'b') return;
+      const best = computeBestMove(rules.getFen(), aiLevel);
+      if (best) {
+        await executeMove(best.from, best.to, best.promotion || 'q');
+      }
+    }, 320);
+  }
+}
+
+// ---- Pointer Raycasting (Click vs Drag safe) ----
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let downPos = { x: 0, y: 0 };
+
+function findSquareFromHit(obj) {
+  let curr = obj;
+  while (curr) {
+    if (curr.userData && curr.userData.square) return curr.userData.square;
+    curr = curr.parent;
+  }
+  return null;
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downPos = { x: e.clientX, y: e.clientY };
+  sound.ensureContext();
+});
+
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!gameStarted || busy || rules.isGameOver()) return;
+  if (!pendingPromotion && gameMode === 'ai' && rules.getTurn() === 'b') return;
+  const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+  if (dist > 6) return; // ignore camera drags
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  const hits = raycaster.intersectObjects([...board3D.tileMeshes, ...piecesGroup.children], true);
+  if (hits.length === 0) return;
+
+  const clickedSq = findSquareFromHit(hits[0].object);
+  if (!clickedSq) return;
+
+  // Check if clicking a legal destination square
+  if (selectedSquare && legalMoves.some((m) => m.to === clickedSq)) {
+    if (rules.isPromotionMove(selectedSquare, clickedSq)) {
+      pendingPromotion = { from: selectedSquare, to: clickedSq };
+      document.getElementById('promo-modal').classList.remove('hidden');
+      return;
+    }
+    void executeMove(selectedSquare, clickedSq);
+    return;
+  }
+
+  // Otherwise select friendly warrior
+  const piece = rules.getPieceAt(clickedSq);
+  if (piece && piece.color === rules.getTurn()) {
+    selectedSquare = clickedSq;
+    legalMoves = rules.getLegalMovesFrom(clickedSq);
+    board3D.showSelection(clickedSq, legalMoves);
+    sound.playSelect();
+  } else {
+    selectedSquare = null;
+    legalMoves = [];
+    board3D.clearSelection();
+  }
+});
+
+// ---- UI Controls & Events ----
+function startGame() {
+  sound.ensureContext();
+  gameStarted = true;
+  orbitVictory = false;
+  document.getElementById('start-screen').classList.add('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  document.getElementById('gameover-modal').classList.add('hidden');
+  rules.reset();
+  selectedSquare = null;
+  legalMoves = [];
+  board3D.clearSelection();
+  board3D.setHint(null, null);
+  board3D.setCheckSquare(null);
+  spawnPiecesFromBoard();
+  renderHud();
+  flipped = false;
+  setCameraPreset('tactical');
+}
+
+// Start screen pills
+document.querySelectorAll('[data-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-mode]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    gameMode = btn.dataset.mode;
+    document.getElementById('ai-level-group').style.display = gameMode === 'ai' ? 'block' : 'none';
+  });
+});
+
+document.querySelectorAll('[data-level]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-level]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    aiLevel = btn.dataset.level;
+  });
+});
+
+const SPEED_LABELS = { cinematic: '⚔ Điện ảnh', fast: '⚡ Nhanh', instant: '⏭ Tức thì' };
+function applySpeed(mode) {
+  animator.speedMode = mode;
+  document.getElementById('btn-speed').textContent = SPEED_LABELS[mode];
+}
+
+document.querySelectorAll('[data-speed]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-speed]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    applySpeed(btn.dataset.speed);
+  });
+});
+
+document.getElementById('btn-start').addEventListener('click', startGame);
+document.getElementById('btn-restart').addEventListener('click', startGame);
+document.getElementById('btn-go-replay').addEventListener('click', startGame);
+document.getElementById('btn-go-menu').addEventListener('click', () => {
+  gameStarted = false;
+  orbitVictory = false;
+  document.getElementById('gameover-modal').classList.add('hidden');
+  document.getElementById('hud').classList.add('hidden');
+  document.getElementById('start-screen').classList.remove('hidden');
+});
+
+// Promotion modal choice
+document.querySelectorAll('.promo-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.getElementById('promo-modal').classList.add('hidden');
+    if (pendingPromotion) {
+      const { from, to } = pendingPromotion;
+      pendingPromotion = null;
+      void executeMove(from, to, btn.dataset.piece);
+    }
+  });
+});
+
+// Bottom Dock Controls
+document.getElementById('btn-hint').addEventListener('click', () => {
+  if (busy || rules.isGameOver()) return;
+  const best = computeBestMove(rules.getFen(), 'medium');
+  if (best) {
+    board3D.setHint(best.from, best.to);
+    sound.playSelect();
+  }
+});
+
+document.getElementById('btn-undo').addEventListener('click', () => {
+  if (busy) return;
+  orbitVictory = false;
+  document.getElementById('gameover-modal').classList.add('hidden');
+  if (gameMode === 'ai' && rules.getHistory().length >= 2) {
+    rules.undo();
+    rules.undo();
+  } else {
+    rules.undo();
+  }
+  selectedSquare = null;
+  legalMoves = [];
+  board3D.clearSelection();
+  board3D.setHint(null, null);
+  spawnPiecesFromBoard();
+  renderHud();
+});
+
+document.getElementById('btn-cam-tactical').addEventListener('click', () => setCameraPreset('tactical'));
+document.getElementById('btn-cam-top').addEventListener('click', () => setCameraPreset('top'));
+document.getElementById('btn-flip').addEventListener('click', () => {
+  flipped = !flipped;
+  setCameraPreset('tactical');
+});
+
+document.getElementById('btn-badges').addEventListener('click', (e) => {
+  setBadgesVisible(!showBadges);
+  e.currentTarget.classList.toggle('active', showBadges);
+});
+
+document.getElementById('btn-speed').addEventListener('click', () => {
+  const order = ['cinematic', 'fast', 'instant'];
+  const next = order[(order.indexOf(animator.speedMode) + 1) % order.length];
+  applySpeed(next);
+});
+
+document.getElementById('btn-sound').addEventListener('click', (e) => {
+  sound.setMuted(!sound.muted);
+  e.currentTarget.textContent = sound.muted ? '🔇 Tắt' : '🔊 Âm';
+  e.currentTarget.classList.toggle('active', !sound.muted);
+});
+
+document.getElementById('btn-toggle-panel').addEventListener('click', (e) => {
+  const panel = document.getElementById('side-panel');
+  const collapsed = panel.classList.toggle('collapsed');
+  e.currentTarget.textContent = collapsed ? '+' : '−';
+});
+
+// Resize
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Initial live diorama behind the title screen (preload any drop-in .glb models first!)
+glbManager.preloadAll().then(() => {
+  const loaded = glbManager.getLoadedSummary();
+  if (loaded.length > 0) console.info('[Steppe Chess] Custom GLB models active:', loaded);
+  spawnPiecesFromBoard();
+  renderHud();
+});
+spawnPiecesFromBoard();
+renderHud();
+
+// ---- Main Animation Loop ----
+const clock = new THREE.Clock();
+let elapsed = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, clock.getDelta());
+  elapsed += dt;
+
+  // Title screen slow scenic orbit around the steppe battlefield!
+  if (!gameStarted) {
+    titleOrbitAngle += dt * 0.14;
+    camera.position.set(
+      Math.sin(titleOrbitAngle) * 16.5,
+      6.2 + Math.sin(elapsed * 0.32) * 0.5,
+      Math.cos(titleOrbitAngle) * 16.5
+    );
+    controls.target.set(0, 1.3, 0);
+  } else if (orbitVictory && camGoalTarget) {
+    titleOrbitAngle += dt * 0.35;
+    camera.position.set(
+      camGoalTarget.x + Math.sin(titleOrbitAngle) * 6.8,
+      3.8,
+      camGoalTarget.z + Math.cos(titleOrbitAngle) * 6.8
+    );
+    controls.target.lerp(camGoalTarget, dt * 3);
+  } else if (camGoalPos && camGoalTarget) {
+    camera.position.lerp(camGoalPos, Math.min(1, dt * 4.8));
+    controls.target.lerp(camGoalTarget, Math.min(1, dt * 5.2));
+    if (camera.position.distanceTo(camGoalPos) < 0.08 && controls.target.distanceTo(camGoalTarget) < 0.08) {
+      camGoalPos = null;
+      camGoalTarget = null;
+    }
+  }
+
+  // Stop auto-transition if user manually grabs camera
+  controls.update();
+
+  // Animate steppe world (swaying grass, banners, flames, clouds, pollen) + GLB skeletons
+  steppeWorld.update(elapsed, dt);
+  board3D.update(elapsed);
+  glbManager.update(dt);
+
+  // Living breathing idle for every warrior on the battlefield
+  for (const mesh of pieceMeshes.values()) {
+    updateWarriorIdle(mesh, elapsed);
+  }
+
+  // Battle VFX + micro screen shake
+  effects.update(dt, camera);
+  if (effects.shakeIntensity > 0.001) {
+    const s = effects.shakeIntensity;
+    camera.position.x += (Math.random() - 0.5) * s;
+    camera.position.y += (Math.random() - 0.5) * s * 0.65;
+  }
+
+  renderer.render(scene, camera);
+}
+
+// Cancel camera preset glide on user drag
+controls.addEventListener('start', () => {
+  if (gameStarted && !busy) {
+    camGoalPos = null;
+    camGoalTarget = null;
+  }
+});
+
+animate();
+

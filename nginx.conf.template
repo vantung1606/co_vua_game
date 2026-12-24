@@ -1,0 +1,58 @@
+server {
+    listen ${PORT};
+    listen [::]:${PORT};
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Ensure glTF / GLB / bin models carry clean binary MIME types
+    types {
+        text/html                             html htm;
+        text/css                              css;
+        application/javascript                js mjs;
+        application/json                      json;
+        image/png                             png;
+        image/jpeg                            jpeg jpg;
+        image/svg+xml                         svg;
+        image/x-icon                          ico;
+        model/gltf-binary                     glb;
+        model/gltf+json                       gltf;
+        application/octet-stream              bin;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Never cache index.html so deploys take effect immediately
+    location = /index.html {
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0";
+    }
+
+    # Gzip text, scripts & glTF/bin assets
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_proxied any;
+    gzip_types
+        text/plain
+        text/css
+        application/javascript
+        application/json
+        image/svg+xml
+        model/gltf-binary
+        model/gltf+json
+        application/octet-stream;
+
+    # Aggressive browser caching for static 3D models & textures
+    location ~* \.(?:js|css|png|jpe?g|gif|ico|svg|glb|gltf|bin|woff2?)$ {
+        expires 30d;
+        add_header Cache-Control "public, max-age=2592000, immutable";
+    }
+
+    error_page 500 502 503 504 /50x.html;
+    location = /50x.html {
+        root /usr/share/nginx/html;
+    }
+}

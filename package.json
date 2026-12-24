@@ -1,0 +1,21 @@
+{
+  "name": "steppe-chess",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cờ Vua Thảo Nguyên 3D - Chiến Trường Người Thật",
+  "scripts": {
+    "dev": "vite --port 5175 --host",
+    "build": "vite build",
+    "preview": "vite preview --port 4175",
+    "start": "vite preview --host 0.0.0.0 --port 4175"
+  },
+  "dependencies": {
+    "chess.js": "^1.0.0-beta.8",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
+

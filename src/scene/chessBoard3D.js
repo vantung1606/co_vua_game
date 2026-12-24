@@ -1,0 +1,294 @@
+import * as THREE from 'three';
+import { FILES, RANKS, coordsToSquare, squareToCoords } from '../chess/rules.js';
+import { createCoordTexture, createStoneTexture, createTurfTexture } from './textures.js';
+
+export const SQUARE_SIZE = 1.6;
+export const BOARD_ORIGIN = -3.5 * SQUARE_SIZE; // center of a1 / h8 offset
+
+export function squareToWorldPos(square) {
+  const { file, rank } = squareToCoords(square);
+  // White starts at rank 1 (index 0) -> positive Z (+5.6); Black at rank 8 (index 7) -> negative Z (-5.6)
+  const x = BOARD_ORIGIN + file * SQUARE_SIZE;
+  const z = -BOARD_ORIGIN - rank * SQUARE_SIZE;
+  return new THREE.Vector3(x, 0, z);
+}
+
+export class ChessBoard3D {
+  constructor(scene) {
+    this.scene = scene;
+    this.group = new THREE.Group();
+    this.tileMeshes = [];
+    this.tileMap = new Map();
+    this.markerGroup = new THREE.Group();
+    this.checkGroup = new THREE.Group();
+    this.hintGroup = new THREE.Group();
+    this.lastMoveGroup = new THREE.Group();
+
+    this.selectedRing = null;
+    this.moveIndicators = [];
+    this.captureRings = [];
+    this.checkRing = null;
+
+    this.build();
+    this.group.add(this.lastMoveGroup, this.hintGroup, this.markerGroup, this.checkGroup);
+    scene.add(this.group);
+  }
+
+  build() {
+    const lightTex = createTurfTexture('light');
+    const darkTex = createTurfTexture('dark');
+    const borderTex = createStoneTexture(707, true);
+
+    const lightMat = new THREE.MeshStandardMaterial({
+      map: lightTex,
+      roughness: 0.78,
+      metalness: 0.04,
+      envMapIntensity: 0.45,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      map: darkTex,
+      roughness: 0.76,
+      metalness: 0.05,
+      envMapIntensity: 0.45,
+    });
+
+    // Stepped warm sandstone royal courtyard foundation matching KayKit aesthetics!
+    const outerStep = new THREE.Mesh(
+      new THREE.BoxGeometry(SQUARE_SIZE * 8 + 2.35, 0.24, SQUARE_SIZE * 8 + 2.35),
+      new THREE.MeshStandardMaterial({ color: '#6b7561', roughness: 0.88, metalness: 0.05 })
+    );
+    outerStep.position.y = -0.34;
+    outerStep.receiveShadow = true;
+    this.group.add(outerStep);
+
+    const plinthGeo = new THREE.BoxGeometry(SQUARE_SIZE * 8 + 1.55, 0.36, SQUARE_SIZE * 8 + 1.55);
+    const plinthMat = new THREE.MeshStandardMaterial({ map: borderTex, color: '#cfc3a7', roughness: 0.76, metalness: 0.08 });
+    const plinth = new THREE.Mesh(plinthGeo, plinthMat);
+    plinth.position.y = -0.22;
+    plinth.receiveShadow = true;
+    plinth.castShadow = true;
+    this.group.add(plinth);
+
+    // Burnished royal gold inner frame around the 8x8 playing grid + 4 corner gold studs
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#d8a63c', roughness: 0.32, metalness: 0.82 });
+    const sideLen = SQUARE_SIZE * 8 + 0.18;
+    [
+      [0, -0.02, -sideLen / 2, sideLen + 0.18, 0.10, 0.18],
+      [0, -0.02,  sideLen / 2, sideLen + 0.18, 0.10, 0.18],
+      [-sideLen / 2, -0.02, 0, 0.18, 0.10, sideLen],
+      [ sideLen / 2, -0.02, 0, 0.18, 0.10, sideLen],
+    ].forEach(([x, y, z, w, h, d]) => {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), trimMat);
+      bar.position.set(x, y, z);
+      bar.receiveShadow = true;
+      bar.castShadow = true;
+      this.group.add(bar);
+    });
+
+    // Subtle faction crest stripes (Sapphire behind White rank 1, Crimson behind Black rank 8!)
+    const whiteStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(SQUARE_SIZE * 8 + 0.18, 0.06, 0.12),
+      new THREE.MeshStandardMaterial({ color: '#2563eb', emissive: '#1d4ed8', emissiveIntensity: 0.35, roughness: 0.45 })
+    );
+    whiteStripe.position.set(0, -0.035, SQUARE_SIZE * 4 + 0.72);
+    this.group.add(whiteStripe);
+
+    const blackStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(SQUARE_SIZE * 8 + 0.18, 0.06, 0.12),
+      new THREE.MeshStandardMaterial({ color: '#e11d48', emissive: '#9f1239', emissiveIntensity: 0.38, roughness: 0.45 })
+    );
+    blackStripe.position.set(0, -0.035, -SQUARE_SIZE * 4 - 0.72);
+    this.group.add(blackStripe);
+
+    // 4 carved stone-and-gold corner finials anchoring the arena
+    const cornerOff = SQUARE_SIZE * 4 + 0.56;
+    [
+      [-cornerOff, -cornerOff, '#e11d48'],
+      [ cornerOff, -cornerOff, '#e11d48'],
+      [-cornerOff,  cornerOff, '#2563eb'],
+      [ cornerOff,  cornerOff, '#2563eb'],
+    ].forEach(([cx, cz, gemCol]) => {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 0.22, 8), trimMat);
+      cap.position.set(cx, 0.04, cz);
+      cap.castShadow = true;
+      this.group.add(cap);
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.14, 1),
+        new THREE.MeshStandardMaterial({ color: gemCol, emissive: gemCol, emissiveIntensity: 0.85, roughness: 0.16, metalness: 0.3 })
+      );
+      gem.position.set(cx, 0.26, cz);
+      this.group.add(gem);
+    });
+
+    // 64 individual carved travertine-ivory & mossy-emerald battlefield tiles
+    const tileGeo = new THREE.BoxGeometry(SQUARE_SIZE - 0.04, 0.12, SQUARE_SIZE - 0.04);
+    for (let rank = 0; rank < 8; rank++) {
+      for (let file = 0; file < 8; file++) {
+        const isLight = (file + rank) % 2 === 1;
+        const sq = coordsToSquare(file, rank);
+        const mesh = new THREE.Mesh(tileGeo, isLight ? lightMat : darkMat);
+        const pos = squareToWorldPos(sq);
+        mesh.position.set(pos.x, -0.06, pos.z);
+        mesh.receiveShadow = true;
+        mesh.userData = { square: sq, isTile: true };
+        this.group.add(mesh);
+        this.tileMeshes.push(mesh);
+        this.tileMap.set(sq, mesh);
+      }
+    }
+
+    // Inlaid bronze chess coordinates (a-h, 1-8)
+    const coordGeo = new THREE.PlaneGeometry(0.46, 0.46);
+    for (let i = 0; i < 8; i++) {
+      const fileTex = createCoordTexture(FILES[i].toUpperCase());
+      const fMat = new THREE.MeshBasicMaterial({ map: fileTex, transparent: true, depthWrite: false });
+      const offset = BOARD_ORIGIN + i * SQUARE_SIZE;
+      const p1 = new THREE.Mesh(coordGeo, fMat);
+      p1.rotation.x = -Math.PI / 2;
+      p1.position.set(offset, -0.032, SQUARE_SIZE * 4 + 0.42);
+      const p2 = p1.clone();
+      p2.position.set(offset, -0.032, -SQUARE_SIZE * 4 - 0.42);
+      this.group.add(p1, p2);
+
+      const rankTex = createCoordTexture(RANKS[i]);
+      const rMat = new THREE.MeshBasicMaterial({ map: rankTex, transparent: true, depthWrite: false });
+      const rOffset = -BOARD_ORIGIN - i * SQUARE_SIZE;
+      const q1 = new THREE.Mesh(coordGeo, rMat);
+      q1.rotation.x = -Math.PI / 2;
+      q1.position.set(-SQUARE_SIZE * 4 - 0.42, -0.032, rOffset);
+      const q2 = q1.clone();
+      q2.position.set(SQUARE_SIZE * 4 + 0.42, -0.032, rOffset);
+      this.group.add(q1, q2);
+    }
+
+    // Selected golden square ring
+    const selGeo = new THREE.RingGeometry(0.56, 0.72, 32);
+    selGeo.rotateX(-Math.PI / 2);
+    this.selectedRing = new THREE.Mesh(
+      selGeo,
+      new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.92, side: THREE.DoubleSide })
+    );
+    this.selectedRing.visible = false;
+    this.selectedRing.position.y = 0.025;
+    this.group.add(this.selectedRing);
+
+    // Check pulsing crimson ring
+    const chkGeo = new THREE.RingGeometry(0.55, 0.78, 32);
+    chkGeo.rotateX(-Math.PI / 2);
+    this.checkRing = new THREE.Mesh(
+      chkGeo,
+      new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.92, side: THREE.DoubleSide })
+    );
+    this.checkRing.visible = false;
+    this.checkRing.position.y = 0.032;
+    this.checkGroup.add(this.checkRing);
+  }
+
+  clearSelection() {
+    this.selectedRing.visible = false;
+    while (this.markerGroup.children.length > 0) {
+      this.markerGroup.remove(this.markerGroup.children[0]);
+    }
+    this.moveIndicators = [];
+    this.captureRings = [];
+  }
+
+  showSelection(square, legalMoves) {
+    this.clearSelection();
+    if (!square) return;
+    const pos = squareToWorldPos(square);
+    this.selectedRing.position.set(pos.x, 0.025, pos.z);
+    this.selectedRing.visible = true;
+
+    const dotGeo = new THREE.CircleGeometry(0.22, 24);
+    dotGeo.rotateX(-Math.PI / 2);
+    const haloGeo = new THREE.RingGeometry(0.28, 0.36, 24);
+    haloGeo.rotateX(-Math.PI / 2);
+    const capGeo = new THREE.RingGeometry(0.54, 0.72, 28);
+    capGeo.rotateX(-Math.PI / 2);
+
+    const dotMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.88 });
+    const haloMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.6 });
+    const capMat = new THREE.MeshBasicMaterial({ color: '#f43f5e', transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+
+    for (const move of legalMoves) {
+      const mPos = squareToWorldPos(move.to);
+      if (move.captured) {
+        const ring = new THREE.Mesh(capGeo, capMat);
+        ring.position.set(mPos.x, 0.028, mPos.z);
+        this.markerGroup.add(ring);
+        this.captureRings.push(ring);
+      } else {
+        const dot = new THREE.Mesh(dotGeo, dotMat);
+        dot.position.set(mPos.x, 0.024, mPos.z);
+        const halo = new THREE.Mesh(haloGeo, haloMat);
+        halo.position.set(mPos.x, 0.022, mPos.z);
+        this.markerGroup.add(dot, halo);
+        this.moveIndicators.push(halo);
+      }
+    }
+  }
+
+  setLastMove(from, to) {
+    while (this.lastMoveGroup.children.length > 0) {
+      this.lastMoveGroup.remove(this.lastMoveGroup.children[0]);
+    }
+    if (!from || !to) return;
+    const planeGeo = new THREE.PlaneGeometry(SQUARE_SIZE - 0.1, SQUARE_SIZE - 0.1);
+    planeGeo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.24, depthWrite: false });
+    [from, to].forEach((sq) => {
+      const p = squareToWorldPos(sq);
+      const m = new THREE.Mesh(planeGeo, mat);
+      m.position.set(p.x, 0.012, p.z);
+      this.lastMoveGroup.add(m);
+    });
+  }
+
+  setCheckSquare(square) {
+    if (!square) {
+      this.checkRing.visible = false;
+      return;
+    }
+    const p = squareToWorldPos(square);
+    this.checkRing.position.set(p.x, 0.032, p.z);
+    this.checkRing.visible = true;
+  }
+
+  setHint(from, to) {
+    while (this.hintGroup.children.length > 0) {
+      this.hintGroup.remove(this.hintGroup.children[0]);
+    }
+    if (!from || !to) return;
+    const geo = new THREE.RingGeometry(0.45, 0.6, 28);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+    [from, to].forEach((sq) => {
+      const p = squareToWorldPos(sq);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(p.x, 0.035, p.z);
+      this.hintGroup.add(m);
+    });
+  }
+
+  update(time) {
+    if (this.selectedRing.visible) {
+      const s = 1 + Math.sin(time * 4.5) * 0.05;
+      this.selectedRing.scale.set(s, s, s);
+    }
+    for (const h of this.moveIndicators) {
+      const s = 0.9 + Math.sin(time * 4) * 0.16;
+      h.scale.set(s, s, s);
+    }
+    for (const r of this.captureRings) {
+      const s = 1 + Math.sin(time * 6) * 0.07;
+      r.scale.set(s, s, s);
+    }
+    if (this.checkRing.visible) {
+      const s = 1 + Math.sin(time * 8) * 0.12;
+      this.checkRing.scale.set(s, s, s);
+      this.checkRing.material.opacity = 0.55 + Math.sin(time * 8) * 0.35;
+    }
+  }
+}
+

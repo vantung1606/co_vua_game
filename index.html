@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cờ Vua Thảo Nguyên 3D — Đại Chiến Người Thật</title>
+  </head>
+  <body>
+    <div id="canvas-root"></div>
+
+    <!-- Cinematic Title Overlay -->
+    <div id="start-screen" class="start-screen">
+      <div class="start-card">
+        <div class="crest">⚔</div>
+        <h1>Cờ Vua Thảo Nguyên</h1>
+        <p class="subtitle">Chiến trường 3D · Quân cờ chiến binh người thật · Luật FIDE chuẩn</p>
+
+        <div class="mode-group">
+          <div class="mode-label">Chế độ chơi</div>
+          <div class="pill-row">
+            <button class="pill active" data-mode="ai">Đấu với AI</button>
+            <button class="pill" data-mode="pvp">2 Người chơi</button>
+          </div>
+        </div>
+
+        <div class="mode-group" id="ai-level-group">
+          <div class="mode-label">Cấp độ AI</div>
+          <div class="pill-row">
+            <button class="pill" data-level="easy">Dễ</button>
+            <button class="pill active" data-level="medium">Trung bình</button>
+            <button class="pill" data-level="hard">Khó</button>
+          </div>
+        </div>
+
+        <div class="mode-group">
+          <div class="mode-label">Tốc độ giao chiến</div>
+          <div class="pill-row">
+            <button class="pill active" data-speed="cinematic">Điện ảnh</button>
+            <button class="pill" data-speed="fast">Nhanh</button>
+            <button class="pill" data-speed="instant">Tức thì</button>
+          </div>
+        </div>
+
+        <button id="btn-start" class="btn-primary">⚔ Khai Chiến</button>
+      </div>
+    </div>
+
+    <!-- In-Game Sleek Glass HUD -->
+    <div id="hud" class="hud hidden">
+      <!-- Top Status Bar -->
+      <div class="top-bar">
+        <div class="faction-chip white" id="chip-white">
+          <span class="dot"></span>
+          <div class="chip-text">
+            <strong>Đại Hãn · Trắng</strong>
+            <div class="captured-row" id="cap-by-white"></div>
+          </div>
+        </div>
+
+        <div class="status-center" id="status-box">
+          <div class="status-title" id="status-title">Lượt Bạch Kỵ (Trắng)</div>
+          <div class="status-sub" id="status-sub">Chọn chiến binh để xuất quân</div>
+        </div>
+
+        <div class="faction-chip black" id="chip-black">
+          <div class="chip-text" style="text-align:right">
+            <strong>Huyền Thiết · Đen</strong>
+            <div class="captured-row" id="cap-by-black" style="justify-content:flex-end"></div>
+          </div>
+          <span class="dot"></span>
+        </div>
+      </div>
+
+      <!-- Battle Clash Banner -->
+      <div id="battle-banner" class="battle-banner hidden"></div>
+
+      <!-- Right Collapsible Move History -->
+      <aside class="side-panel" id="side-panel">
+        <div class="panel-head">
+          <span>Biên bản trận đấu</span>
+          <button id="btn-toggle-panel" class="icon-btn" title="Thu gọn / Mở">−</button>
+        </div>
+        <div class="move-list" id="move-list"></div>
+      </aside>
+
+      <!-- Bottom Control Dock -->
+      <div class="control-dock">
+        <button id="btn-hint" class="dock-btn" title="Gợi ý nước đi hay">💡 Gợi ý</button>
+        <button id="btn-undo" class="dock-btn" title="Hoàn tác nước đi">↩ Đi lại</button>
+        <button id="btn-cam-tactical" class="dock-btn" title="Góc nhìn chiến thuật">🎥 Chiến thuật</button>
+        <button id="btn-cam-top" class="dock-btn" title="Nhìn từ trên xuống">🗺 Trên cao</button>
+        <button id="btn-flip" class="dock-btn" title="Đảo góc bàn cờ">🔄 Xoay bàn</button>
+        <button id="btn-badges" class="dock-btn" title="Hiện / Ẩn ký hiệu quân cờ">♟ Ký hiệu</button>
+        <button id="btn-speed" class="dock-btn" title="Tốc độ giao chiến">⚔ Điện ảnh</button>
+        <button id="btn-sound" class="dock-btn active" title="Bật / Tắt âm thanh">🔊 Âm</button>
+        <button id="btn-restart" class="dock-btn danger" title="Ván mới">⟳ Ván mới</button>
+      </div>
+    </div>
+
+    <!-- Pawn Promotion Modal -->
+    <div id="promo-modal" class="modal hidden">
+      <div class="modal-card">
+        <h3>Phong Cấp Chiến Binh</h3>
+        <p>Chọn chức sắc mới cho Bộ Binh vừa tiến tới hàng cuối:</p>
+        <div class="promo-grid">
+          <button class="promo-btn" data-piece="q"><span>♕</span><strong>Nữ Hoàng</strong></button>
+          <button class="promo-btn" data-piece="r"><span>♖</span><strong>Trọng Vệ</strong></button>
+          <button class="promo-btn" data-piece="b"><span>♗</span><strong>Pháp Sư</strong></button>
+          <button class="promo-btn" data-piece="n"><span>♘</span><strong>Kỵ Binh</strong></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-modal" class="modal hidden">
+      <div class="modal-card">
+        <div class="crest small">👑</div>
+        <h2 id="go-title">CHIẾU HẾT!</h2>
+        <p id="go-sub"></p>
+        <div class="go-actions">
+          <button id="btn-go-replay" class="btn-primary">Chơi lại ngay</button>
+          <button id="btn-go-menu" class="dock-btn">Về màn hình chính</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
+

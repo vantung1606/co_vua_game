@@ -1,0 +1,772 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { createSoftParticleTexture } from './textures.js';
+
+const SOFT_SHADOW_TEX = createSoftParticleTexture();
+
+const TARGET_HEIGHT = {
+  p: 1.50,
+  r: 1.76,
+  n: 2.30,
+  b: 1.74,
+  q: 1.78,
+  k: 2.02,
+};
+
+const KAYKIT_CHARS = [
+  'Knight',
+  'Barbarian',
+  'Mage',
+  'Rogue',
+  'Rogue_Hooded',
+  'Skeleton_Minion',
+  'Skeleton_Warrior',
+  'Skeleton_Rogue',
+  'Skeleton_Mage',
+];
+
+const KAYKIT_WEAPONS = [
+  'Skeleton_Blade',
+  'Skeleton_Axe',
+  'Skeleton_Staff',
+  'Skeleton_Shield_Small_A',
+  'Skeleton_Shield_Large_A',
+  'Skeleton_Crossbow',
+];
+
+// Which built-in handslot children stay visible on each Adventurer character
+const ADVENTURER_LOADOUT = {
+  Knight_King: {
+    show: ['2H_Sword', 'Badge_Shield', 'Knight_Helmet', 'Knight_Cape'],
+    hide: ['1H_Sword', '1H_Sword_Offhand', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield'],
+  },
+  Knight_Rider: {
+    show: ['1H_Sword', 'Badge_Shield', 'Knight_Helmet', 'Knight_Cape'],
+    hide: ['2H_Sword', '1H_Sword_Offhand', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield'],
+  },
+  Barbarian: {
+    show: ['2H_Axe', 'Barbarian_Round_Shield', 'Barbarian_Hat', 'Barbarian_Cape'],
+    hide: ['1H_Axe', '1H_Axe_Offhand', 'Mug'],
+  },
+  Mage: {
+    show: ['2H_Staff', 'Spellbook_open', 'Mage_Hat', 'Mage_Cape'],
+    hide: ['1H_Wand', 'Spellbook'],
+  },
+  Rogue: {
+    show: ['Knife', 'Knife_Offhand', 'Rogue_Cape'],
+    hide: ['1H_Crossbow', '2H_Crossbow', 'Throwable'],
+  },
+  Rogue_Hooded: {
+    show: ['Knife', 'Knife_Offhand', 'Rogue_Cape'],
+    hide: ['1H_Crossbow', '2H_Crossbow', 'Throwable'],
+  },
+};
+
+function findClip(clips, names) {
+  if (!Array.isArray(clips) || clips.length === 0) return null;
+  for (const exact of names) {
+    const f = clips.find((c) => c.name.toLowerCase() === exact.toLowerCase());
+    if (f) return f;
+  }
+  for (const kw of names) {
+    const f = clips.find((c) => c.name.toLowerCase().includes(kw.toLowerCase()));
+    if (f) return f;
+  }
+  return null;
+}
+
+/**
+ * Crease-angle-preserving smooth vertex normals (dot >= 0.32 ≈ 71°):
+ * Gives helmets, faces, arms, hoods, capes & horses silky-smooth organic shading
+ * while keeping sword edges, crown points & belt buckles razor sharp —
+ * WITHOUT altering vertex order, UVs, or skeletal skin weights!
+ */
+function smoothNormalsPreservingRig(geom, creaseCos = 0.32) {
+  if (!geom || !geom.attributes?.position) return geom;
+  geom.computeVertexNormals();
+  const pos = geom.attributes.position;
+  const nrm = geom.attributes.normal;
+  if (!nrm) return geom;
+
+  const count = pos.count;
+  const origN = new Float32Array(nrm.array);
+  const groups = new Map();
+  const keyOf = (i) =>
+    `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`;
+
+  for (let i = 0; i < count; i++) {
+    const k = keyOf(i);
+    let list = groups.get(k);
+    if (!list) {
+      list = [];
+      groups.set(k, list);
+    }
+    list.push(i);
+  }
+
+  for (const list of groups.values()) {
+    if (list.length <= 1) continue;
+    for (let a = 0; a < list.length; a++) {
+      const ia = list[a];
+      const nax = origN[ia * 3];
+      const nay = origN[ia * 3 + 1];
+      const naz = origN[ia * 3 + 2];
+      let sx = nax;
+      let sy = nay;
+      let sz = naz;
+      for (let b = 0; b < list.length; b++) {
+        if (a === b) continue;
+        const ib = list[b];
+        const nbx = origN[ib * 3];
+        const nby = origN[ib * 3 + 1];
+        const nbz = origN[ib * 3 + 2];
+        if (nax * nbx + nay * nby + naz * nbz >= creaseCos) {
+          sx += nbx;
+          sy += nby;
+          sz += nbz;
+        }
+      }
+      const len = Math.hypot(sx, sy, sz) || 1;
+      nrm.setXYZ(ia, sx / len, sy / len, sz / len);
+    }
+  }
+  nrm.needsUpdate = true;
+  return geom;
+}
+
+/**
+ * Adds rich hand-crafted painterly PBR vibrancy, subtle hero vertical lighting
+ * gradient, and soft golden/crimson Fresnel rim light so every character pops
+ * effortlessly off the sunlit board like a AAA stylized tactics game!
+ */
+function injectRichStylizedShader(mat, { satBoost = 1.24, warmLift = 1.08, rimHex = '#ffe6a3', rimStrength = 0.28, cacheKey = 'kk' } = {}) {
+  const rimCol = new THREE.Color(rimHex);
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSat = { value: satBoost };
+    shader.uniforms.uLift = { value: warmLift };
+    shader.uniforms.uRimCol = { value: rimCol };
+    shader.uniforms.uRimStr = { value: rimStrength };
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying float vHeroH;\nvarying vec3 vHeroViewNrm;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvHeroH = clamp(position.y * 0.48, 0.0, 1.0);`)
+      .replace(
+        '#include <defaultnormal_vertex>',
+        `#include <defaultnormal_vertex>\nvHeroViewNrm = normalize(transformedNormal);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uSat;
+         uniform float uLift;
+         uniform vec3 uRimCol;
+         uniform float uRimStr;
+         varying float vHeroH;
+         varying vec3 vHeroViewNrm;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         // Vivid painterly saturation & subtle ground-to-head heroic gradient
+         float lumC = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+         diffuseColor.rgb = mix(vec3(lumC), diffuseColor.rgb, uSat);
+         diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.0)) * mix(0.86, uLift, vHeroH);`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `// Crisp warm sunlight / ominous crimson Fresnel edge rim for clean figure separation
+         float rimN = clamp(1.0 - max(dot(normalize(vHeroViewNrm), normalize(vViewPosition)), 0.0), 0.0, 1.0);
+         float rimAmt = pow(rimN, 3.0) * uRimStr * (0.55 + 0.45 * vHeroH);
+         gl_FragColor.rgb += uRimCol * rimAmt;
+         #include <dithering_fragment>`
+      );
+  };
+  mat.customProgramCacheKey = () => `steppe-rich-${cacheKey}`;
+}
+
+/** Smooths every mesh in a KayKit character and gives it rich vivid sunlit PBR shading. */
+function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction = 'w' } = {}) {
+  root.traverse((child) => {
+    if (!child.isMesh) return;
+    child.castShadow = true;
+    child.receiveShadow = true;
+    if (smooth && child.geometry) {
+      smoothNormalsPreservingRig(child.geometry, 0.30);
+    }
+    const nm = (child.name || '').toLowerCase();
+    const polishMat = (m) => {
+      const mat = m.clone();
+      if (mat.map) {
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        mat.map.anisotropy = 8;
+        mat.map.needsUpdate = true;
+      }
+      if (glowEyes && nm.includes('eyes')) {
+        mat.emissive = new THREE.Color('#ffaa11');
+        mat.emissiveIntensity = 2.4;
+        mat.roughness = 0.16;
+      } else {
+        mat.roughness = faction === 'w' ? 0.54 : 0.58;
+        mat.metalness = faction === 'w' ? 0.14 : 0.16;
+        mat.envMapIntensity = 0.58;
+        injectRichStylizedShader(mat, {
+          satBoost: faction === 'w' ? 1.28 : 1.26,
+          warmLift: faction === 'w' ? 1.12 : 1.06,
+          rimHex: faction === 'w' ? '#ffe9b0' : '#ff7a6b',
+          rimStrength: faction === 'w' ? 0.28 : 0.32,
+          cacheKey: `kk-${faction}-${nm.includes('head') ? 'h' : 'b'}`,
+        });
+      }
+      return mat;
+    };
+    if (Array.isArray(child.material)) child.material = child.material.map(polishMat);
+    else if (child.material) child.material = polishMat(child.material);
+  });
+}
+
+/** Applies sleek smooth painterly styling to Quaternius horses so they match KayKit seamlessly! */
+function polishHorse(root, color) {
+  const isWhite = color === 'w';
+  root.traverse((child) => {
+    if (!child.isMesh) return;
+    child.castShadow = true;
+    child.receiveShadow = true;
+    if (child.geometry) {
+      child.geometry = child.geometry.clone();
+      smoothNormalsPreservingRig(child.geometry, 0.26);
+    }
+    const style = (orig) => {
+      const m = orig.clone();
+      const n = (m.name || '').toLowerCase();
+      m.roughness = 0.52;
+      m.metalness = 0.08;
+      m.envMapIntensity = 0.55;
+      if (n.includes('main_light')) m.color.set(isWhite ? '#fdfaf3' : '#3a2c36');
+      else if (n.includes('main')) m.color.set(isWhite ? '#efe7d6' : '#231b24');
+      else if (n.includes('hair')) m.color.set(isWhite ? '#d6a446' : '#9c1e2e');
+      else if (n.includes('muzzle')) m.color.set(isWhite ? '#dfbfa8' : '#4a3038');
+      else if (n.includes('hooves')) m.color.set(isWhite ? '#5b4b38' : '#18141a');
+      else if (n.includes('eye_black')) {
+        m.roughness = 0.14;
+        m.color.set(isWhite ? '#1b2030' : '#ffaa11');
+        if (!isWhite) {
+          m.emissive = new THREE.Color('#ff8800');
+          m.emissiveIntensity = 2.0;
+        }
+      }
+      if (!n.includes('eye_black')) {
+        injectRichStylizedShader(m, {
+          satBoost: 1.18,
+          warmLift: 1.08,
+          rimHex: isWhite ? '#fff1c4' : '#ff6b6b',
+          rimStrength: 0.24,
+          cacheKey: `horse-${color}`,
+        });
+      }
+      return m;
+    };
+    if (Array.isArray(child.material)) child.material = child.material.map(style);
+    else if (child.material) child.material = style(child.material);
+  });
+}
+
+/** Smooth curved royal saddle blanket draped over the horse's spine. */
+function createRoyalSaddleBlanket(color) {
+  const isWhite = color === 'w';
+  const g = new THREE.Group();
+  const clothMat = new THREE.MeshStandardMaterial({
+    color: isWhite ? '#2563eb' : '#9f1239',
+    roughness: 0.62,
+    metalness: 0.08,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: isWhite ? '#fbbf24' : '#f59e0b',
+    metalness: 0.78,
+    roughness: 0.28,
+  });
+
+  // Curved cylindrical saddle arch wraps smoothly over horse ribs (no boxy edges!)
+  const arch = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.84, 0.84, 1.85, 16, 1, true, Math.PI * 0.18, Math.PI * 0.64),
+    clothMat
+  );
+  arch.rotation.z = Math.PI / 2;
+  arch.rotation.y = Math.PI / 2;
+  arch.material.side = THREE.DoubleSide;
+  arch.position.set(0, -0.32, -0.04);
+  arch.scale.set(0.95, 1.0, 1.08);
+  arch.castShadow = true;
+  g.add(arch);
+
+  const trim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.86, 0.86, 0.16, 16, 1, true, Math.PI * 0.18, Math.PI * 0.64),
+    trimMat
+  );
+  trim.rotation.z = Math.PI / 2;
+  trim.rotation.y = Math.PI / 2;
+  trim.material.side = THREE.DoubleSide;
+  trim.position.set(0, -0.32, 0.86);
+  trim.scale.set(0.95, 1.0, 1.08);
+  g.add(trim);
+
+  const trimBack = trim.clone();
+  trimBack.position.z = -0.94;
+  g.add(trimBack);
+
+  // Subtle gold seat trim cushion
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.18, 1.25), new THREE.MeshStandardMaterial({
+    color: isWhite ? '#6b4226' : '#321c1d',
+    roughness: 0.72,
+  }));
+  seat.position.set(0, 0.56, -0.05);
+  g.add(seat);
+
+  return g;
+}
+
+function applyLoadout(charScene, loadoutKey) {
+  const cfg = ADVENTURER_LOADOUT[loadoutKey];
+  if (!cfg) return;
+  charScene.traverse((o) => {
+    if (cfg.hide.includes(o.name)) o.visible = false;
+    else if (cfg.show.includes(o.name)) o.visible = true;
+  });
+}
+
+function addBoneCrown(model, color, yOff = 1.04, scale = 1.0) {
+  const head = model.getObjectByName('head');
+  if (!head) return;
+  const g = new THREE.Group();
+  const isWhite = color === 'w';
+  const gold = new THREE.MeshStandardMaterial({
+    color: isWhite ? '#ffd24c' : '#ffab2e',
+    metalness: 0.82,
+    roughness: 0.22,
+    emissive: isWhite ? '#805300' : '#702400',
+    emissiveIntensity: 0.26,
+  });
+  const velvet = new THREE.MeshStandardMaterial({
+    color: isWhite ? '#1d4ed8' : '#9f1239',
+    roughness: 0.75,
+  });
+  const gemMat = new THREE.MeshStandardMaterial({
+    color: isWhite ? '#38bdf8' : '#fb7185',
+    emissive: isWhite ? '#0284c7' : '#e11d48',
+    emissiveIntensity: 1.5,
+    roughness: 0.12,
+  });
+
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.14, 12), velvet);
+  g.add(cap);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.25, 0.15, 14, 1, true), gold);
+  band.material.side = THREE.DoubleSide;
+  g.add(band);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.068, i === 0 ? 0.26 : 0.17, 6), gold);
+    tip.position.set(Math.sin(a) * 0.25, 0.15, Math.cos(a) * 0.25);
+    g.add(tip);
+    const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), gold);
+    pearl.position.set(Math.sin(a) * 0.25, i === 0 ? 0.29 : 0.24, Math.cos(a) * 0.25);
+    g.add(pearl);
+  }
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 1), gemMat);
+  gem.position.set(0, 0.03, 0.29);
+  g.add(gem);
+  g.position.set(0, yOff, 0);
+  g.scale.setScalar(scale);
+  head.add(g);
+}
+
+/** Attaches a smooth colorful KayKit Skeleton weapon/shield into its exact built-in socket! */
+function mountKayKitSocketProp(model, slotName, propScene, { pos = [0, 0, 0], euler = [0, 0, 0], scale = 1.0 } = {}) {
+  const slot = model.getObjectByName(slotName);
+  if (!slot || !propScene) return;
+  const clone = propScene.clone(true);
+  clone.traverse((c) => {
+    if (c.isMesh) {
+      c.castShadow = true;
+      c.receiveShadow = true;
+    }
+  });
+  clone.position.set(pos[0], pos[1], pos[2]);
+  clone.rotation.set(euler[0], euler[1], euler[2]);
+  clone.scale.setScalar(scale);
+  slot.add(clone);
+}
+
+export class GlbPieceManager {
+  constructor() {
+    this.loader = new GLTFLoader();
+    this.cache = new Map();
+    this.mixers = new Set();
+  }
+
+  async loadFile(key, url, { smooth = false, glowEyes = false, faction = 'w' } = {}) {
+    if (this.cache.has(key)) return this.cache.get(key);
+    try {
+      const gltf = await new Promise((resolve, reject) => {
+        this.loader.load(url, resolve, undefined, reject);
+      });
+      if (smooth || glowEyes) {
+        polishKayKitCharacter(gltf.scene, { smooth, glowEyes, faction });
+      }
+      const entry = { scene: gltf.scene, clips: gltf.animations || [] };
+      this.cache.set(key, entry);
+      return entry;
+    } catch (err) {
+      console.warn(`[Model] Failed loading ${url}:`, err);
+      this.cache.set(key, null);
+      return null;
+    }
+  }
+
+  async preloadAll() {
+    const tasks = [];
+    for (const c of KAYKIT_CHARS) {
+      const isSkel = c.startsWith('Skeleton_');
+      tasks.push(
+        this.loadFile(c, `/models/kaykit/${c}.glb`, {
+          smooth: true,
+          glowEyes: isSkel,
+          faction: isSkel ? 'b' : 'w',
+        })
+      );
+    }
+    for (const w of KAYKIT_WEAPONS) {
+      tasks.push(this.loadFile(w, `/models/kaykit/${w}.gltf`, { smooth: true, faction: 'b' }));
+    }
+    tasks.push(this.loadFile('Horse_White', '/models/cc0/Horse_White.glb'));
+    tasks.push(this.loadFile('Horse', '/models/cc0/Horse.glb'));
+    await Promise.all(tasks);
+    console.info(`[Models] Loaded ${this.getLoadedSummary().length} polished KayKit CC0 assets`);
+  }
+
+  getLoadedSummary() {
+    const out = [];
+    for (const [name, entry] of this.cache.entries()) {
+      if (entry) out.push(name);
+    }
+    return out;
+  }
+
+  wireCharacterMixer(model, clips, { idleNames, moveNames, attackNames, deathNames }) {
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = {};
+    const idleClip = findClip(clips, idleNames);
+    const moveClip = findClip(clips, moveNames);
+    const attackClip = findClip(clips, attackNames);
+    const deathClip = findClip(clips, deathNames);
+    if (idleClip) actions.idle = mixer.clipAction(idleClip);
+    if (moveClip) actions.move = mixer.clipAction(moveClip);
+    if (attackClip) {
+      actions.attack = mixer.clipAction(attackClip);
+      actions.attack.setLoop(THREE.LoopOnce, 1);
+      actions.attack.clampWhenFinished = true;
+    }
+    if (deathClip) {
+      actions.death = mixer.clipAction(deathClip);
+      actions.death.setLoop(THREE.LoopOnce, 1);
+      actions.death.clampWhenFinished = true;
+    }
+    if (actions.idle) actions.idle.play();
+    this.mixers.add(mixer);
+    return { mixer, actions };
+  }
+
+  buildSkeletonWarrior(assetName, opts = {}) {
+    const entry = this.cache.get(assetName);
+    if (!entry) return null;
+    const model = cloneSkinned(entry.scene);
+
+    if (opts.rightWeapon) {
+      const slot = model.getObjectByName('handslotr') ? 'handslotr' : 'handslot.r';
+      mountKayKitSocketProp(model, slot, this.cache.get(opts.rightWeapon)?.scene, opts.rightOpts || {});
+    }
+    if (opts.leftWeapon) {
+      const slot = model.getObjectByName('handslotl') ? 'handslotl' : 'handslot.l';
+      mountKayKitSocketProp(model, slot, this.cache.get(opts.leftWeapon)?.scene, opts.leftOpts || {});
+    }
+    if (opts.crown) addBoneCrown(model, 'b', 1.15, 1.05);
+
+    const { mixer, actions } = this.wireCharacterMixer(model, entry.clips, {
+      idleNames: opts.idleNames || ['Idle_Combat', 'Idle'],
+      moveNames: opts.moveNames || ['Running_A', 'Walking_A'],
+      attackNames: opts.attackNames || ['1H_Melee_Attack_Slice_Diagonal', '1H_Melee_Attack_Chop'],
+      deathNames: opts.deathNames || ['Death_A', 'Death_B'],
+    });
+    return { model, mixer, actions };
+  }
+
+  buildAdventurer(assetName, loadoutKey, opts = {}) {
+    const entry = this.cache.get(assetName);
+    if (!entry) return null;
+    const model = cloneSkinned(entry.scene);
+    applyLoadout(model, loadoutKey);
+    if (opts.crown) addBoneCrown(model, 'w', assetName === 'Knight' ? 1.06 : 0.90, assetName === 'Knight' ? 1.05 : 0.88);
+
+    const { mixer, actions } = this.wireCharacterMixer(model, entry.clips, {
+      idleNames: opts.idleNames || ['Idle'],
+      moveNames: opts.moveNames || ['Running_A', 'Walking_A'],
+      attackNames: opts.attackNames || ['1H_Melee_Attack_Slice_Diagonal', '1H_Melee_Attack_Chop'],
+      deathNames: opts.deathNames || ['Death_A', 'Death_B'],
+    });
+    return { model, mixer, actions };
+  }
+
+  instantiate(type, color) {
+    if (!this.cache.get('Knight')) return null;
+
+    const root = new THREE.Group();
+    const facing = new THREE.Group();
+    facing.rotation.y = color === 'w' ? 0 : Math.PI;
+    root.add(facing);
+
+    // Soft grounded contact shadow (NO round pedestals!)
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(type === 'n' ? 1.24 : 1.02, type === 'n' ? 1.72 : 0.96),
+      new THREE.MeshBasicMaterial({
+        map: SOFT_SHADOW_TEX,
+        color: '#0c1f10',
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+      })
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.008;
+    facing.add(shadow);
+
+    let model = null;
+    let mixer = null;
+    let actions = {};
+    let extraMixers = [];
+
+    if (type === 'n') {
+      // KNIGHT: Smooth colorful Warhorse + royal curved saddle blanket + full animated KayKit rider!
+      const horseAsset = color === 'w' ? 'Horse_White' : 'Horse';
+      const horseEntry = this.cache.get(horseAsset) || this.cache.get('Horse_White');
+      model = cloneSkinned(horseEntry.scene);
+      polishHorse(model, color);
+
+      const saddleBone = model.getObjectByName('Torso2') || model.getObjectByName('Torso');
+      if (saddleBone) {
+        model.updateMatrixWorld(true);
+        const ws = new THREE.Vector3();
+        saddleBone.getWorldScale(ws);
+        const inv = 1 / Math.max(ws.x, 1e-4);
+        const wq = new THREE.Quaternion();
+        saddleBone.getWorldQuaternion(wq);
+        const invQ = wq.clone().invert();
+
+        // Smooth curved royal saddle blanket hugging horse ribs
+        const blanketWrap = new THREE.Group();
+        blanketWrap.scale.setScalar(inv);
+        blanketWrap.quaternion.copy(invQ);
+        blanketWrap.position.copy(new THREE.Vector3(0, -0.04, -0.02).applyQuaternion(invQ).multiplyScalar(inv));
+        blanketWrap.add(createRoyalSaddleBlanket(color));
+        saddleBone.add(blanketWrap);
+
+        const riderRes =
+          color === 'w'
+            ? this.buildAdventurer('Knight', 'Knight_Rider', {
+                idleNames: ['Cheer', 'Idle'],
+                moveNames: ['Idle'],
+                attackNames: ['1H_Melee_Attack_Slice_Horizontal'],
+              })
+            : this.buildSkeletonWarrior('Skeleton_Warrior', {
+                rightWeapon: 'Skeleton_Blade',
+                leftWeapon: 'Skeleton_Shield_Small_A',
+                idleNames: ['Idle_Combat', 'Idle'],
+              });
+
+        if (riderRes) {
+          const wrap = new THREE.Group();
+          wrap.scale.setScalar(1.42 * inv);
+          wrap.quaternion.copy(invQ);
+          wrap.position.copy(new THREE.Vector3(0, -0.18, -0.06).applyQuaternion(invQ).multiplyScalar(inv));
+          wrap.add(riderRes.model);
+          saddleBone.add(wrap);
+          extraMixers.push(riderRes.mixer);
+        }
+      }
+
+      const m = this.wireCharacterMixer(model, horseEntry.clips, {
+        idleNames: ['Idle', 'Idle_2'],
+        moveNames: ['Gallop', 'Walk'],
+        attackNames: ['Attack_Headbutt', 'Attack_Kick', 'Gallop_Jump'],
+        deathNames: ['Death'],
+      });
+      mixer = m.mixer;
+      actions = m.actions;
+    } else if (color === 'w') {
+      let res = null;
+      if (type === 'p') {
+        res = this.buildAdventurer('Rogue_Hooded', 'Rogue_Hooded', {
+          idleNames: ['Idle'],
+          moveNames: ['Running_A', 'Walking_A'],
+          attackNames: ['1H_Melee_Attack_Stab', 'Dualwield_Melee_Attack_Slice'],
+        });
+      } else if (type === 'r') {
+        res = this.buildAdventurer('Barbarian', 'Barbarian', {
+          idleNames: ['2H_Melee_Idle', 'Idle'],
+          moveNames: ['Walking_A', 'Running_A'],
+          attackNames: ['2H_Melee_Attack_Spin', '2H_Melee_Attack_Chop'],
+        });
+      } else if (type === 'b') {
+        res = this.buildAdventurer('Mage', 'Mage', {
+          idleNames: ['Idle'],
+          moveNames: ['Walking_A', 'Running_A'],
+          attackNames: ['Spellcast_Shoot', 'Spellcast_Raise'],
+        });
+      } else if (type === 'q') {
+        res = this.buildAdventurer('Rogue', 'Rogue', {
+          crown: false,
+          idleNames: ['Idle'],
+          moveNames: ['Running_B', 'Walking_A'],
+          attackNames: ['Dualwield_Melee_Attack_Slice', 'Dualwield_Melee_Attack_Chop'],
+        });
+      } else if (type === 'k') {
+        res = this.buildAdventurer('Knight', 'Knight_King', {
+          crown: true,
+          idleNames: ['Idle'],
+          moveNames: ['Walking_B', 'Walking_A'],
+          attackNames: ['2H_Melee_Attack_Chop', '2H_Melee_Attack_Slice'],
+          deathNames: ['Death_B', 'Death_A'],
+        });
+      }
+      if (res) {
+        model = res.model;
+        mixer = res.mixer;
+        actions = res.actions;
+      }
+    } else {
+      let res = null;
+      if (type === 'p') {
+        res = this.buildSkeletonWarrior('Skeleton_Minion', {
+          rightWeapon: 'Skeleton_Blade',
+          leftWeapon: 'Skeleton_Shield_Small_A',
+          idleNames: ['Idle_Combat', 'Idle'],
+          moveNames: ['Running_A', 'Walking_D_Skeletons'],
+          attackNames: ['1H_Melee_Attack_Slice_Diagonal', '1H_Melee_Attack_Stab'],
+        });
+      } else if (type === 'r') {
+        res = this.buildSkeletonWarrior('Skeleton_Warrior', {
+          rightWeapon: 'Skeleton_Axe',
+          leftWeapon: 'Skeleton_Shield_Large_A',
+          idleNames: ['Idle_Combat', 'Idle'],
+          moveNames: ['Walking_A', 'Running_A'],
+          attackNames: ['2H_Melee_Attack_Spin', '1H_Melee_Attack_Jump_Chop'],
+        });
+      } else if (type === 'b') {
+        res = this.buildSkeletonWarrior('Skeleton_Mage', {
+          rightWeapon: 'Skeleton_Staff',
+          idleNames: ['Idle'],
+          moveNames: ['Walking_A', 'Running_A'],
+          attackNames: ['Spellcast_Shoot', 'Spellcast_Summon'],
+        });
+      } else if (type === 'q') {
+        res = this.buildSkeletonWarrior('Skeleton_Rogue', {
+          rightWeapon: 'Skeleton_Blade',
+          leftWeapon: 'Skeleton_Crossbow',
+          idleNames: ['Idle_Combat', 'Idle'],
+          moveNames: ['Running_B', 'Walking_A'],
+          attackNames: ['Dualwield_Melee_Attack_Slice', '1H_Melee_Attack_Slice_Horizontal'],
+        });
+      } else if (type === 'k') {
+        res = this.buildSkeletonWarrior('Skeleton_Warrior', {
+          crown: true,
+          rightWeapon: 'Skeleton_Axe',
+          leftWeapon: 'Skeleton_Shield_Large_A',
+          idleNames: ['Idle_Combat', 'Idle'],
+          moveNames: ['Walking_B', 'Walking_D_Skeletons'],
+          attackNames: ['2H_Melee_Attack_Chop', '1H_Melee_Attack_Jump_Chop'],
+          deathNames: ['Death_B', 'Death_C_Skeletons'],
+        });
+      }
+      if (res) {
+        model = res.model;
+        mixer = res.mixer;
+        actions = res.actions;
+      }
+    }
+
+    if (!model) return null;
+
+    // Face forward cleanly (White marches toward -Z, Black toward +Z)
+    model.rotation.y = Math.PI;
+
+    const box = new THREE.Box3().setFromObject(model);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const targetH = TARGET_HEIGHT[type] || 1.72;
+    const scale = size.y > 0.001 ? targetH / size.y : 1;
+    model.scale.setScalar(scale);
+
+    const scaledBox = new THREE.Box3().setFromObject(model);
+    const center = new THREE.Vector3();
+    scaledBox.getCenter(center);
+    model.position.x -= center.x;
+    model.position.z -= center.z;
+    model.position.y -= scaledBox.min.y;
+
+    facing.add(model);
+
+    root.userData = {
+      type,
+      color,
+      isGlb: true,
+      hasRiggedClips: true,
+      facing,
+      model,
+      mixer,
+      extraMixers,
+      actions,
+      activeAction: actions.idle || null,
+      heroRig: null,
+      rig: null,
+      palette: {
+        magic: color === 'w' ? '#38f6d2' : '#fb7185',
+      },
+      phase: Math.random() * Math.PI * 2,
+      baseY: 0,
+      baseModelScale: scale,
+    };
+
+    return root;
+  }
+
+  playAction(piece, stateName, fade = 0.2) {
+    if (!piece?.userData?.isGlb || !piece.userData.hasRiggedClips) return;
+    const { actions, activeAction } = piece.userData;
+    const next = actions?.[stateName] || actions?.idle;
+    if (!next || next === activeAction) return;
+    next.reset();
+    next.fadeIn(fade);
+    next.play();
+    if (activeAction) activeAction.fadeOut(fade);
+    piece.userData.activeAction = next;
+  }
+
+  disposePiece(piece) {
+    if (piece?.userData?.mixer) {
+      piece.userData.mixer.stopAllAction();
+      this.mixers.delete(piece.userData.mixer);
+    }
+    if (Array.isArray(piece?.userData?.extraMixers)) {
+      for (const m of piece.userData.extraMixers) {
+        m.stopAllAction();
+        this.mixers.delete(m);
+      }
+    }
+  }
+
+  update(dt) {
+    for (const m of this.mixers) {
+      m.update(dt);
+    }
+  }
+}
