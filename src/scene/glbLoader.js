@@ -187,12 +187,13 @@ function injectRichStylizedShader(mat, { satBoost = 1.24, warmLift = 1.08, rimHe
   mat.customProgramCacheKey = () => `steppe-rich-${cacheKey}`;
 }
 
-/** Smooths every mesh in a KayKit character and gives it rich vivid sunlit PBR shading. */
+/** Smooths every mesh in a KayKit character and gives it rich vivid sunlit PBR shading. (Called ONCE per cached template!) */
 function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction = 'w' } = {}) {
   root.traverse((child) => {
     if (!child.isMesh) return;
     child.castShadow = true;
-    child.receiveShadow = true;
+    // Skip character self-shadowing (cleaner faces & faster fragment shader on Intel UHD!)
+    child.receiveShadow = false;
     if (smooth && child.geometry) {
       smoothNormalsPreservingRig(child.geometry, 0.30);
     }
@@ -201,7 +202,7 @@ function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction 
       const mat = m.clone();
       if (mat.map) {
         mat.map.colorSpace = THREE.SRGBColorSpace;
-        mat.map.anisotropy = 8;
+        mat.map.anisotropy = 2;
         mat.map.needsUpdate = true;
       }
       if (glowEyes && nm.includes('eyes')) {
@@ -227,15 +228,14 @@ function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction 
   });
 }
 
-/** Applies sleek smooth painterly styling to Quaternius horses so they match KayKit seamlessly! */
-function polishHorse(root, color) {
+/** Applies sleek smooth painterly styling to Quaternius horses ONCE when cached (avoids re-smoothing per clone!). */
+function polishHorseTemplate(root, color) {
   const isWhite = color === 'w';
   root.traverse((child) => {
     if (!child.isMesh) return;
     child.castShadow = true;
-    child.receiveShadow = true;
+    child.receiveShadow = false;
     if (child.geometry) {
-      child.geometry = child.geometry.clone();
       smoothNormalsPreservingRig(child.geometry, 0.26);
     }
     const style = (orig) => {
@@ -403,15 +403,23 @@ export class GlbPieceManager {
     this.loader = new GLTFLoader();
     this.cache = new Map();
     this.mixers = new Set();
+    this.mixerPhase = new Map(); // mixer -> 0 | 1 (staggered idle skinning!)
+    this.priorityMixers = new Set(); // animating/dueling pieces always update at full 60Hz!
+    this.accumOdd = 0;
+    this.accumEven = 0;
+    this.frameToggle = 0;
+    this.nextGroup = 0;
   }
 
-  async loadFile(key, url, { smooth = false, glowEyes = false, faction = 'w' } = {}) {
+  async loadFile(key, url, { smooth = false, glowEyes = false, faction = 'w', isHorse = false } = {}) {
     if (this.cache.has(key)) return this.cache.get(key);
     try {
       const gltf = await new Promise((resolve, reject) => {
         this.loader.load(url, resolve, undefined, reject);
       });
-      if (smooth || glowEyes) {
+      if (isHorse) {
+        polishHorseTemplate(gltf.scene, faction);
+      } else if (smooth || glowEyes) {
         polishKayKitCharacter(gltf.scene, { smooth, glowEyes, faction });
       }
       const entry = { scene: gltf.scene, clips: gltf.animations || [] };
@@ -439,8 +447,8 @@ export class GlbPieceManager {
     for (const w of KAYKIT_WEAPONS) {
       tasks.push(this.loadFile(w, `/models/kaykit/${w}.gltf`, { smooth: true, faction: 'b' }));
     }
-    tasks.push(this.loadFile('Horse_White', '/models/cc0/Horse_White.glb'));
-    tasks.push(this.loadFile('Horse', '/models/cc0/Horse.glb'));
+    tasks.push(this.loadFile('Horse_White', '/models/cc0/Horse_White.glb', { isHorse: true, faction: 'w' }));
+    tasks.push(this.loadFile('Horse', '/models/cc0/Horse.glb', { isHorse: true, faction: 'b' }));
     await Promise.all(tasks);
     console.info(`[Models] Loaded ${this.getLoadedSummary().length} polished KayKit CC0 assets`);
   }
@@ -474,6 +482,7 @@ export class GlbPieceManager {
     }
     if (actions.idle) actions.idle.play();
     this.mixers.add(mixer);
+    this.mixerPhase.set(mixer, this.nextGroup++ & 1);
     return { mixer, actions };
   }
 
@@ -550,7 +559,6 @@ export class GlbPieceManager {
       const horseAsset = color === 'w' ? 'Horse_White' : 'Horse';
       const horseEntry = this.cache.get(horseAsset) || this.cache.get('Horse_White');
       model = cloneSkinned(horseEntry.scene);
-      polishHorse(model, color);
 
       const saddleBone = model.getObjectByName('Torso2') || model.getObjectByName('Torso');
       if (saddleBone) {
@@ -741,7 +749,11 @@ export class GlbPieceManager {
 
   playAction(piece, stateName, fade = 0.2) {
     if (!piece?.userData?.isGlb || !piece.userData.hasRiggedClips) return;
-    const { actions, activeAction } = piece.userData;
+    const { actions, activeAction, mixer } = piece.userData;
+    if (mixer) {
+      if (stateName === 'idle') this.priorityMixers.delete(mixer);
+      else this.priorityMixers.add(mixer);
+    }
     const next = actions?.[stateName] || actions?.idle;
     if (!next || next === activeAction) return;
     next.reset();
@@ -755,18 +767,43 @@ export class GlbPieceManager {
     if (piece?.userData?.mixer) {
       piece.userData.mixer.stopAllAction();
       this.mixers.delete(piece.userData.mixer);
+      this.mixerPhase.delete(piece.userData.mixer);
+      this.priorityMixers.delete(piece.userData.mixer);
     }
     if (Array.isArray(piece?.userData?.extraMixers)) {
       for (const m of piece.userData.extraMixers) {
         m.stopAllAction();
         this.mixers.delete(m);
+        this.mixerPhase.delete(m);
+        this.priorityMixers.delete(m);
       }
     }
   }
 
-  update(dt) {
+  /**
+   * Staggered CPU skinning update:
+   * - Active/combat/moving pieces always tick at full 60Hz
+   * - Standing idle pieces alternate 30Hz (halves CPU bone-matrix cost with zero visual lag!)
+   */
+  update(dt, throttle = true) {
+    if (!throttle) {
+      for (const m of this.mixers) m.update(dt);
+      return;
+    }
+    this.frameToggle ^= 1;
+    this.accumEven += dt;
+    this.accumOdd += dt;
+    const runGroup = this.frameToggle;
+    const grpDt = runGroup === 0 ? this.accumEven : this.accumOdd;
+    if (runGroup === 0) this.accumEven = 0;
+    else this.accumOdd = 0;
+
     for (const m of this.mixers) {
-      m.update(dt);
+      if (this.priorityMixers.has(m)) {
+        m.update(dt);
+      } else if (this.mixerPhase.get(m) === runGroup) {
+        m.update(grpDt);
+      }
     }
   }
 }

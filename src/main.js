@@ -20,9 +20,9 @@ camera.position.set(0, 7.6, 14.8);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 root.appendChild(renderer.domElement);
@@ -61,15 +61,15 @@ scene.add(hemiLight);
 const sunLight = new THREE.DirectionalLight('#fff6dc', 2.30);
 sunLight.position.set(16, 22, 12);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
-sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 64;
-const shadowBound = 14.5;
+sunLight.shadow.mapSize.set(1024, 1024);
+sunLight.shadow.camera.near = 4;
+sunLight.shadow.camera.far = 56;
+const shadowBound = 11.5;
 sunLight.shadow.camera.left = -shadowBound;
 sunLight.shadow.camera.right = shadowBound;
 sunLight.shadow.camera.top = shadowBound;
 sunLight.shadow.camera.bottom = -shadowBound;
-sunLight.shadow.bias = -0.0005;
+sunLight.shadow.bias = -0.0007;
 scene.add(sunLight);
 
 const rimLight = new THREE.DirectionalLight('#93d5ff', 0.92);
@@ -479,6 +479,68 @@ function applySpeed(mode) {
   document.getElementById('btn-speed').textContent = SPEED_LABELS[mode];
 }
 
+const QUALITY_ORDER = ['smooth', 'balanced', 'high'];
+const QUALITY_PRESETS = {
+  smooth: { label: '⚙ Mượt', maxDpr: 1.0, shadows: false, shadowSize: 512, soft: false, throttle: true },
+  balanced: { label: '⚙ Cân bằng', maxDpr: 1.25, shadows: true, shadowSize: 1024, soft: false, throttle: true },
+  high: { label: '⚙ Cao', maxDpr: 1.75, shadows: true, shadowSize: 2048, soft: true, throttle: false },
+};
+let qualityLevel = 'balanced';
+try {
+  const savedQuality = localStorage.getItem('steppe_chess_quality');
+  if (savedQuality && QUALITY_PRESETS[savedQuality]) qualityLevel = savedQuality;
+} catch {
+  // Ignore storage restrictions
+}
+
+function applyQuality(level) {
+  const cfg = QUALITY_PRESETS[level] || QUALITY_PRESETS.balanced;
+  qualityLevel = QUALITY_PRESETS[level] ? level : 'balanced';
+  try {
+    localStorage.setItem('steppe_chess_quality', qualityLevel);
+  } catch {
+    // Ignore storage restrictions
+  }
+
+  const prevShadows = renderer.shadowMap.enabled;
+  const targetType = cfg.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  const prevType = renderer.shadowMap.type;
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
+  renderer.shadowMap.enabled = cfg.shadows;
+  renderer.shadowMap.type = targetType;
+  sunLight.castShadow = cfg.shadows;
+
+  if (sunLight.shadow.mapSize.x !== cfg.shadowSize || sunLight.shadow.mapSize.y !== cfg.shadowSize) {
+    sunLight.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
+    if (sunLight.shadow.map) {
+      sunLight.shadow.map.dispose();
+      sunLight.shadow.map = null;
+    }
+  } else if (!cfg.shadows && sunLight.shadow.map) {
+    sunLight.shadow.map.dispose();
+    sunLight.shadow.map = null;
+  }
+
+  if (prevShadows !== cfg.shadows || prevType !== targetType) {
+    scene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) m.needsUpdate = true;
+    });
+  }
+  renderer.shadowMap.needsUpdate = true;
+  steppeWorld.setQuality(qualityLevel);
+
+  const qBtn = document.getElementById('btn-quality');
+  if (qBtn) {
+    qBtn.textContent = cfg.label;
+    qBtn.classList.toggle('active', qualityLevel === 'smooth');
+  }
+}
+
+applyQuality(qualityLevel);
+
 document.querySelectorAll('[data-speed]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-speed]').forEach((b) => b.classList.remove('active'));
@@ -556,6 +618,11 @@ document.getElementById('btn-speed').addEventListener('click', () => {
   applySpeed(next);
 });
 
+document.getElementById('btn-quality').addEventListener('click', () => {
+  const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(qualityLevel) + 1) % QUALITY_ORDER.length];
+  applyQuality(next);
+});
+
 document.getElementById('btn-sound').addEventListener('click', (e) => {
   sound.setMuted(!sound.muted);
   e.currentTarget.textContent = sound.muted ? '🔇 Tắt' : '🔊 Âm';
@@ -570,8 +637,10 @@ document.getElementById('btn-toggle-panel').addEventListener('click', (e) => {
 
 // Resize
 window.addEventListener('resize', () => {
+  const maxDpr = QUALITY_PRESETS[qualityLevel]?.maxDpr ?? 1.25;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
@@ -626,7 +695,7 @@ function animate() {
   // Animate steppe world (swaying grass, banners, flames, clouds, pollen) + GLB skeletons
   steppeWorld.update(elapsed, dt);
   board3D.update(elapsed);
-  glbManager.update(dt);
+  glbManager.update(dt, QUALITY_PRESETS[qualityLevel]?.throttle ?? true);
 
   // Living breathing idle for every warrior on the battlefield
   for (const mesh of pieceMeshes.values()) {
