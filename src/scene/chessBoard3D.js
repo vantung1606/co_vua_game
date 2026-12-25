@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FILES, RANKS, coordsToSquare, squareToCoords } from '../chess/rules.js';
+import { BUILT_IN_BOARDS, buildBoardSkin } from './cosmetics/boards/index.js';
 import { createCoordTexture, createStoneTexture, createTurfTexture } from './textures.js';
 
 export const SQUARE_SIZE = 1.6;
@@ -35,6 +36,11 @@ export class ChessBoard3D {
     this.tileTextures = {};
     this.whiteGemMats = [];
     this.blackGemMats = [];
+    this.base = new THREE.Group(); // frame + tiles of the two built-in boards
+    this.coordMats = [];
+    this.skinKey = 'steppe';
+    this.skin = null; // sculpted board replacing `base`
+    this.group.add(this.base);
 
     // Shared pooled marker & hint geometries/materials (prevents GPU leaks per click!)
     this.selDotGeo = new THREE.CircleGeometry(0.22, 24);
@@ -57,6 +63,8 @@ export class ChessBoard3D {
 
     this.build();
     this.group.add(this.lastMoveGroup, this.hintGroup, this.markerGroup, this.checkGroup);
+    // Markers draw after see-through pieces and boards.
+    [this.lastMoveGroup, this.hintGroup, this.markerGroup, this.checkGroup].forEach((g, i) => { g.renderOrder = 5 + i; });
     scene.add(this.group);
   }
 
@@ -96,7 +104,7 @@ export class ChessBoard3D {
     );
     outerStep.position.y = -0.34;
     outerStep.receiveShadow = true;
-    this.group.add(outerStep);
+    this.base.add(outerStep);
 
     const plinthGeo = new THREE.BoxGeometry(SQUARE_SIZE * 8 + 1.55, 0.36, SQUARE_SIZE * 8 + 1.55);
     this.plinthMat = new THREE.MeshStandardMaterial({ map: borderTex, color: '#cfc3a7', roughness: 0.76, metalness: 0.08 });
@@ -104,7 +112,7 @@ export class ChessBoard3D {
     plinth.position.y = -0.22;
     plinth.receiveShadow = true;
     plinth.castShadow = true;
-    this.group.add(plinth);
+    this.base.add(plinth);
 
     // Burnished royal gold inner frame around the 8x8 playing grid + 4 corner gold studs
     this.trimMat = new THREE.MeshStandardMaterial({ color: '#d8a63c', roughness: 0.32, metalness: 0.82 });
@@ -120,7 +128,7 @@ export class ChessBoard3D {
       bar.position.set(x, y, z);
       bar.receiveShadow = true;
       bar.castShadow = true;
-      this.group.add(bar);
+      this.base.add(bar);
     });
 
     // Subtle faction crest stripes (Sapphire/White behind White rank 1, Amber/Crimson behind Black rank 8!)
@@ -130,7 +138,7 @@ export class ChessBoard3D {
       this.whiteStripeMat
     );
     whiteStripe.position.set(0, -0.035, SQUARE_SIZE * 4 + 0.72);
-    this.group.add(whiteStripe);
+    this.base.add(whiteStripe);
 
     this.blackStripeMat = new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#c2410c', emissiveIntensity: 0.55, roughness: 0.42 });
     const blackStripe = new THREE.Mesh(
@@ -138,7 +146,7 @@ export class ChessBoard3D {
       this.blackStripeMat
     );
     blackStripe.position.set(0, -0.035, -SQUARE_SIZE * 4 - 0.72);
-    this.group.add(blackStripe);
+    this.base.add(blackStripe);
 
     // 4 carved stone-and-gold corner finials anchoring the arena
     const cornerOff = SQUARE_SIZE * 4 + 0.56;
@@ -151,14 +159,14 @@ export class ChessBoard3D {
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 0.22, 8), trimMat);
       cap.position.set(cx, 0.04, cz);
       cap.castShadow = true;
-      this.group.add(cap);
+      this.base.add(cap);
       const gemCol = side === 'w' ? '#38bdf8' : '#f97316';
       const gemMat = new THREE.MeshStandardMaterial({ color: gemCol, emissive: gemCol, emissiveIntensity: 0.9, roughness: 0.16, metalness: 0.3 });
       if (side === 'w') this.whiteGemMats.push(gemMat);
       else this.blackGemMats.push(gemMat);
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 1), gemMat);
       gem.position.set(cx, 0.26, cz);
-      this.group.add(gem);
+      this.base.add(gem);
     });
 
     // 64 carved battlefield tiles batched into just 2 InstancedMeshes (64 -> 2 draw calls!)
@@ -183,7 +191,7 @@ export class ChessBoard3D {
     }
     lightInst.instanceMatrix.needsUpdate = true;
     darkInst.instanceMatrix.needsUpdate = true;
-    this.group.add(lightInst, darkInst);
+    this.base.add(lightInst, darkInst);
 
     // Single flat invisible picking plane (2 tris instead of 768 — 64x faster raycasting!)
     const hitGeo = new THREE.PlaneGeometry(SQUARE_SIZE * 8, SQUARE_SIZE * 8);
@@ -218,6 +226,7 @@ export class ChessBoard3D {
       const q2 = q1.clone();
       q2.position.set(SQUARE_SIZE * 4 + 0.42, -0.032, rOffset);
       this.group.add(q1, q2);
+      this.coordMats.push(fMat, rMat);
     }
 
     // Selected golden square ring
@@ -267,6 +276,24 @@ export class ChessBoard3D {
     this.checkRing.visible = false;
     this.checkRing.position.y = 0.032;
     this.checkGroup.add(this.checkRing);
+  }
+
+  /**
+   * Swaps the visible board. Squares, picking and markers stay where they are.
+   * @param {string} key catalog key; throws on an unknown one and keeps the current board
+   * @returns {number} how far the board stands above the ground
+   */
+  setSkin(key = 'steppe') {
+    if (key === this.skinKey) return this.skin?.dais ?? 0;
+    const next = BUILT_IN_BOARDS.includes(key) ? null : buildBoardSkin(key);
+    this.skin?.dispose();
+    this.skin = next;
+    this.skinKey = key;
+    this.base.visible = !next;
+    if (next) this.group.add(next.group);
+    this.coordMats.forEach((m) => m.color.set(next?.coords ?? '#ffffff'));
+    this.setBoardTheme(key === 'dunes' ? 'obsidian-dunes' : 'steppe-royal');
+    return next?.dais ?? 0;
   }
 
   setBoardTheme(themeKey = 'steppe-royal') {
@@ -503,6 +530,8 @@ export class ChessBoard3D {
   }
 
   dispose() {
+    this.skin?.dispose();
+    this.skin = null;
     this.clearSelection();
     this.setHint(null, null);
     this.setLastMove(null, null);
@@ -525,7 +554,8 @@ export class ChessBoard3D {
     this.scene.remove(this.group);
   }
 
-  update(time) {
+  update(time, dt = 0) {
+    this.skin?.update(time, dt);
     if (this.selectedRing.visible) {
       const s = 1 + Math.sin(time * 4.5) * 0.05;
       this.selectedRing.scale.set(s, s, s);

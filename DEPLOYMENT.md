@@ -10,6 +10,8 @@
 | `DATABASE_SSL_REJECT_UNAUTHORIZED` | Chỉ đặt `false` tạm thời nếu self-signed | Emit cảnh báo mỗi lần khởi động |
 | `ALLOWED_ORIGINS` | `https://chessorax.online,https://www.chessorax.online` | Same-origin luôn được phép |
 | `ROOM_FINISHED_TTL_MS` / `ROOM_WAITING_TTL_MS` | Mặc định `300000` / `900000` | Dọn `activeRooms` trong RAM |
+| `RESEND_API_KEY`, `MAIL_FROM` | Bắt buộc nếu muốn dùng Quên mật khẩu | Tên miền gửi phải được xác minh ở Resend; không commit vào git |
+| `PUBLIC_BASE_URL` | `https://chessorax.online` | Gốc của liên kết đặt lại mật khẩu |
 | `ABANDON_GRACE_MS` | Mặc định `90000` (90s) | Tự xử thua bỏ trận khi ngắt kết nối (kể cả ván `∞`) |
 
 ## 2. Backup & Diễn tập Khôi phục (PostgreSQL)
@@ -35,7 +37,8 @@ Kiểm tra sau restore:
 ## 4. Quy trình Rollback
 1. Trước khi deploy thay đổi schema: luôn chạy backup `pg_dump`.
 2. Toàn bộ migration trong `server/db/migrations/` mang tính **bổ sung (`additive`)** và ghi nhận trong `schema_migrations`, nên bản code cũ vẫn tương thích nếu cần rollback container trên Railway.
-3. Kiểm tra trước khi áp `002_integrity_indexes.sql` trên DB có dữ liệu cũ:
+3. `004_cosmetics_accounts.sql` hoàn tiền `effect_royal_glow`, bỏ ô trang bị cũ và tặng 5 Ngọc cho tài khoản cũ (chi tiết trong [DATABASE_DOCUMENTATION.md](DATABASE_DOCUMENTATION.md)). Hãy sao lưu trước khi deploy.
+4. Kiểm tra trước khi áp `002_integrity_indexes.sql` trên DB có dữ liệu cũ:
    ```sql
    SELECT room_code, ply, COUNT(*) FROM room_moves GROUP BY 1, 2 HAVING COUNT(*) > 1;
    ```

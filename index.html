@@ -7,7 +7,7 @@
     <meta name="description" content="Chơi Cờ Vua Thảo Nguyên 3D miễn phí trên web & điện thoại tại Chessorax. Đấu AI 3 cấp, 2 người cùng máy, tạo phòng chơi Online thời gian thực với bạn bè, ghép ngẫu nhiên, luật FIDE chuẩn và hiệu ứng kiếm khí sống động." />
     <meta name="keywords" content="cờ vua 3d, chơi cờ vua online, cờ vua thảo nguyên, chessorax, cờ vua miễn phí, chơi cờ vua với bạn bè, đấu ai cờ vua, 3d chess online" />
     <meta name="robots" content="index, follow" />
-    <meta name="theme-color" content="#233827" />
+    <meta name="theme-color" content="#10201a" />
     <link rel="canonical" href="https://chessorax.online/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
@@ -52,61 +52,21 @@
   <body>
     <div id="canvas-root"></div>
 
-    <!-- Cinematic Title Overlay -->
-    <div id="start-screen" class="start-screen">
-      <div class="start-card">
-        <div class="crest-wrap">
-          <div class="crest" aria-hidden="true">⚔</div>
-        </div>
-        <div class="title-kicker">Chiến Trường 3D · Luật FIDE</div>
-        <h1>Cờ Vua Thảo Nguyên</h1>
-        <p class="subtitle">Quân cờ chiến binh sống động · Kiếm khí toàn cảnh</p>
-
-        <div class="menu-divider"></div>
-
-        <div class="mode-group">
-          <div class="mode-label">Chế độ chơi</div>
-          <div class="pill-row mode-grid">
-            <button class="pill mode-card active" data-mode="ai">
-              <span class="mode-ico">🤖</span>
-              <span>Đấu AI</span>
-            </button>
-            <button class="pill mode-card" data-mode="pvp">
-              <span class="mode-ico">👥</span>
-              <span>2 Người</span>
-            </button>
-            <button class="pill mode-card online-card-btn" data-mode="online">
-              <span class="mode-ico">🌐</span>
-              <span>Online</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="mode-group" id="ai-level-group">
-          <div class="mode-label">Cấp độ AI</div>
-          <div class="pill-row">
-            <button class="pill" data-level="easy">Dễ</button>
-            <button class="pill active" data-level="medium">Trung bình</button>
-            <button class="pill" data-level="hard">Khó</button>
-          </div>
-        </div>
-
-        <div class="mode-group">
-          <div class="mode-label">Thời gian mỗi bên</div>
-          <div class="pill-row time-grid">
-            <button class="pill" data-time="0">∞</button>
-            <button class="pill" data-time="180">3p</button>
-            <button class="pill" data-time="300">5p</button>
-            <button class="pill active" data-time="600">10p</button>
-            <button class="pill" data-time="900">15p</button>
-            <button class="pill" data-time="1800">30p</button>
-          </div>
-        </div>
-
-        <button id="btn-start" class="btn-primary">⚔ Khai Chiến</button>
-        <button id="btn-start-shop" class="dock-btn" style="width:100%;justify-content:center;margin-top:8px">🛍 Tài khoản · Cửa hàng · Kho đồ</button>
-      </div>
+    <!-- Startup screen: painted before any script arrives -->
+    <div id="boot" class="boot">
+      <svg class="boot-mark" viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="ring" cx="60" cy="60" r="54" />
+        <path class="horse" d="M36 96h50M42 96c0-13 7-18 14-26-7 1-12 5-17 4-4-1-6-5-5-9l11-19 1-13 9 7c15 1 27 13 27 31 0 10-3 17-4 25M52 47l4-1" />
+      </svg>
+      <p class="boot-name">Cờ Vua Thảo Nguyên</p>
+      <div class="bar" role="progressbar" aria-label="Tiến trình tải" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="boot-bar"></i></div>
+      <p id="boot-status" role="status">Đang khởi động...</p>
+      <div id="boot-actions" class="actions"></div>
+      <noscript>Trò chơi cần JavaScript và WebGL để chạy.</noscript>
     </div>
+
+    <!-- Menu, shop, inventory and account pages are mounted here by src/app -->
+    <div id="pages"></div>
 
     <!-- In-Game Sleek Glass HUD -->
     <div id="hud" class="hud hidden">
@@ -152,7 +112,7 @@
       <!-- Online Room Badge (visible only in online matches) -->
       <div id="online-badge" class="online-badge hidden">
         <span id="online-room-label">PHÒNG: ------</span>
-        <button id="btn-copy-room" class="mini-pill" title="Sao chép mã & link mời">📋 Mời bạn</button>
+        <button id="btn-copy-room" class="mini-pill" title="Sao chép mã & link mời"><i data-icon="link"></i> Mời bạn</button>
       </div>
 
       <!-- Battle Clash Banner -->
@@ -162,45 +122,45 @@
       <aside class="side-panel" id="side-panel">
         <div class="panel-head">
           <span>Biên bản trận đấu</span>
-          <button id="btn-toggle-panel" class="icon-btn" title="Thu gọn / Mở">−</button>
+          <button id="btn-toggle-panel" class="icon-btn" title="Thu gọn hoặc mở" aria-label="Thu gọn hoặc mở biên bản">−</button>
         </div>
         <div class="move-list" id="move-list"></div>
       </aside>
 
       <!-- Desktop Single-Row Control Dock -->
       <div class="control-dock">
-        <button id="btn-hint" class="dock-btn" title="Gợi ý nước đi hay">💡 <span>Gợi ý</span></button>
-        <button id="btn-undo" class="dock-btn" title="Hoàn tác nước đi">↩ <span>Đi lại</span></button>
-        <button id="btn-cam-toggle" class="dock-btn" title="Đổi góc nhìn">🗺 <span>Trên cao</span></button>
-        <button id="btn-flip" class="dock-btn" title="Đảo góc bàn cờ">🔄 <span>Xoay bàn</span></button>
-        <button id="btn-settings" class="dock-btn" title="Mở cài đặt trò chơi">⚙ <span>Cài đặt</span></button>
-        <button id="btn-shop" class="dock-btn" title="Tài khoản, Cửa hàng & Kho đồ">🛍 <span>Shop</span></button>
-        <button id="btn-resign" class="dock-btn danger hidden" title="Đầu hàng ván Online">🏳 <span>Đầu hàng</span></button>
-        <button id="btn-restart" class="dock-btn danger" title="Bắt đầu ván mới / Sảnh">⟳ <span>Ván mới</span></button>
+        <button id="btn-hint" class="dock-btn" title="Gợi ý nước đi hay"><i data-icon="hint"></i> <span>Gợi ý</span></button>
+        <button id="btn-undo" class="dock-btn" title="Hoàn tác nước đi"><i data-icon="undo"></i> <span>Đi lại</span></button>
+        <button id="btn-cam-toggle" class="dock-btn" title="Đổi góc nhìn"><i data-icon="camera"></i> <span>Trên cao</span></button>
+        <button id="btn-flip" class="dock-btn" title="Đảo góc bàn cờ"><i data-icon="flip"></i> <span>Xoay bàn</span></button>
+        <button id="btn-settings" class="dock-btn" title="Mở cài đặt trò chơi"><i data-icon="settings"></i> <span>Cài đặt</span></button>
+        <button id="btn-shop" class="dock-btn" title="Cửa hàng và kho đồ"><i data-icon="shop"></i> <span>Cửa hàng</span></button>
+        <button id="btn-resign" class="dock-btn danger hidden" title="Đầu hàng ván Online"><i data-icon="flag"></i> <span>Đầu hàng</span></button>
+        <button id="btn-restart" class="dock-btn danger" title="Bắt đầu ván mới"><i data-icon="reset"></i> <span>Ván mới</span></button>
       </div>
 
       <!-- Mobile Hamburger Button (shown on phones & tablets <= 768px) -->
-      <button id="btn-hamburger" class="hamburger-btn" aria-label="Mở menu" title="Menu">☰</button>
+      <button id="btn-hamburger" class="hamburger-btn" aria-label="Mở menu" title="Menu"><i data-icon="menu"></i></button>
 
       <!-- Mobile Slide-up Drawer Menu -->
       <div id="mobile-drawer-backdrop" class="drawer-backdrop hidden"></div>
       <nav id="mobile-drawer" class="mobile-drawer hidden" aria-label="Menu trò chơi">
         <div class="drawer-head">
-          <strong>☰ Menu Trò Chơi</strong>
-          <button id="btn-drawer-close" class="icon-btn" title="Đóng menu">✕</button>
+          <strong>Trò chơi</strong>
+          <button id="btn-drawer-close" class="icon-btn" title="Đóng menu" aria-label="Đóng"><i data-icon="close"></i></button>
         </div>
         <div class="drawer-grid">
-          <button id="m-btn-hint" class="drawer-item">💡 Gợi ý</button>
-          <button id="m-btn-undo" class="drawer-item">↩ Đi lại</button>
-          <button id="m-btn-cam" class="drawer-item">🗺 Đổi góc nhìn</button>
-          <button id="m-btn-flip" class="drawer-item">🔄 Xoay bàn</button>
-          <button id="m-btn-settings" class="drawer-item">⚙ Cài đặt</button>
-          <button id="m-btn-history" class="drawer-item">📜 Biên bản</button>
-          <button id="m-btn-online" class="drawer-item">🌐 Sảnh Online</button>
-          <button id="m-btn-shop" class="drawer-item">🛍 Shop & Tài khoản</button>
-          <button id="m-btn-resign" class="drawer-item danger hidden">🏳 Đầu hàng</button>
-          <button id="m-btn-restart" class="drawer-item danger">⟳ Ván mới</button>
-          <button id="m-btn-menu" class="drawer-item">🏠 Về màn chính</button>
+          <button id="m-btn-hint" class="drawer-item"><i data-icon="hint"></i> Gợi ý</button>
+          <button id="m-btn-undo" class="drawer-item"><i data-icon="undo"></i> Đi lại</button>
+          <button id="m-btn-cam" class="drawer-item"><i data-icon="camera"></i> Đổi góc nhìn</button>
+          <button id="m-btn-flip" class="drawer-item"><i data-icon="flip"></i> Xoay bàn</button>
+          <button id="m-btn-settings" class="drawer-item"><i data-icon="settings"></i> Cài đặt</button>
+          <button id="m-btn-history" class="drawer-item"><i data-icon="list"></i> Biên bản</button>
+          <button id="m-btn-online" class="drawer-item"><i data-icon="online"></i> Sảnh trực tuyến</button>
+          <button id="m-btn-shop" class="drawer-item"><i data-icon="shop"></i> Cửa hàng</button>
+          <button id="m-btn-resign" class="drawer-item danger hidden"><i data-icon="flag"></i> Đầu hàng</button>
+          <button id="m-btn-restart" class="drawer-item danger"><i data-icon="reset"></i> Ván mới</button>
+          <button id="m-btn-menu" class="drawer-item"><i data-icon="home"></i> Về màn chính</button>
         </div>
       </nav>
     </div>
@@ -209,8 +169,8 @@
     <div id="online-modal" class="modal hidden">
       <div class="modal-card online-card">
         <div class="settings-head">
-          <h3>🌐 Sảnh Cờ Vua Online</h3>
-          <button id="btn-online-close" class="icon-btn" title="Đóng">✕</button>
+          <h3>Đấu trực tuyến</h3>
+          <button id="btn-online-close" class="icon-btn" title="Đóng" aria-label="Đóng"><i data-icon="close"></i></button>
         </div>
 
         <div class="online-tabs">
@@ -238,25 +198,25 @@
           <div class="online-field">
             <span>Loại phòng khi tạo</span>
             <div class="pill-row">
-              <button class="pill active" data-ovis="private">🔒 Riêng tư (Mã)</button>
-              <button class="pill" data-ovis="public">🌍 Công khai</button>
+              <button class="pill active" data-ovis="private">Riêng tư (có mã)</button>
+              <button class="pill" data-ovis="public">Công khai</button>
             </div>
           </div>
           <div class="online-actions">
-            <button id="btn-create-room" class="btn-primary">➕ Tạo Phòng Mới</button>
-            <button id="btn-random-match" class="btn-secondary">🎲 Ghép Ngẫu Nhiên</button>
+            <button id="btn-create-room" class="btn-primary">Tạo phòng mới</button>
+            <button id="btn-random-match" class="btn-secondary">Ghép ngẫu nhiên</button>
           </div>
           <div class="join-code-row">
             <input id="input-room-code" type="text" maxlength="6" placeholder="Mã phòng (6 ký tự)" />
             <button id="btn-join-code" class="dock-btn active">Vào phòng</button>
           </div>
-          <div class="setting-hint" id="online-status-msg">Chơi thời gian thực · Tự lưu phòng, nước đi & kết quả vào CSDL.</div>
+          <div class="setting-hint" id="online-status-msg">Đăng nhập trước khi vào phòng để nhận vàng sau mỗi ván.</div>
         </div>
 
         <div id="otab-rooms" class="otab-panel hidden">
           <div class="list-head">
             <span>Phòng công khai đang chờ</span>
-            <button id="btn-refresh-rooms" class="mini-pill">↻ Làm mới</button>
+            <button id="btn-refresh-rooms" class="mini-pill">Làm mới</button>
           </div>
           <div id="public-rooms-list" class="online-list"></div>
         </div>
@@ -264,7 +224,7 @@
         <div id="otab-history" class="otab-panel hidden">
           <div class="list-head">
             <span>Lịch sử đấu gần đây</span>
-            <button id="btn-refresh-history" class="mini-pill">↻ Làm mới</button>
+            <button id="btn-refresh-history" class="mini-pill">Làm mới</button>
           </div>
           <div id="match-history-list" class="online-list"></div>
         </div>
@@ -272,74 +232,9 @@
         <div id="otab-rank" class="otab-panel hidden">
           <div class="list-head">
             <span>Bảng xếp hạng kỳ thủ</span>
-            <button id="btn-refresh-rank" class="mini-pill">↻ Làm mới</button>
+            <button id="btn-refresh-rank" class="mini-pill">Làm mới</button>
           </div>
           <div id="leaderboard-list" class="online-list"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Account, Play-Earned Shop & Inventory Modal -->
-    <div id="shop-modal" class="modal hidden">
-      <div class="modal-card online-card">
-        <div class="settings-head">
-          <h3>🛍 Tài khoản & Cửa hàng</h3>
-          <button id="btn-shop-close" class="icon-btn" title="Đóng">✕</button>
-        </div>
-
-        <div class="online-tabs shop-tabs">
-          <button class="tab-btn active" data-stab="account">Tài khoản</button>
-          <button class="tab-btn" data-stab="shop">Cửa hàng</button>
-          <button class="tab-btn" data-stab="inventory">Kho đồ</button>
-        </div>
-
-        <div id="stab-account" class="stab-panel">
-          <div id="account-guest-panel">
-            <div class="setting-hint" style="margin-bottom:10px">Khách vẫn chơi tự do không cần đăng nhập. Đăng ký để lưu ví xu (chỉ kiếm bằng chơi cờ, không nạp tiền thật), bàn cờ & kho đồ.</div>
-            <label class="online-field">
-              Tên đăng nhập (3–24 ký tự không dấu)
-              <input id="auth-username" type="text" maxlength="24" autocomplete="username" placeholder="vd: ky_thu_01" />
-            </label>
-            <label class="online-field">
-              Mật khẩu (≥ 8 ký tự)
-              <input id="auth-password" type="password" maxlength="128" autocomplete="current-password" placeholder="Tối thiểu 8 ký tự" />
-            </label>
-            <label class="online-field">
-              Tên hiển thị (khi đăng ký mới)
-              <input id="auth-display-name" type="text" maxlength="28" placeholder="Tên kỳ thủ của bạn" />
-            </label>
-            <div class="online-actions">
-              <button id="btn-auth-login" class="btn-primary">Đăng nhập</button>
-              <button id="btn-auth-register" class="btn-secondary">Đăng ký (+150 xu)</button>
-            </div>
-          </div>
-          <div id="account-user-panel" class="hidden">
-            <div class="online-row" style="margin-bottom:10px">
-              <div>
-                <strong id="acc-display-name">Kỳ thủ</strong>
-                <small id="acc-stats-line">Thắng 0 · Hòa 0 · Thua 0</small>
-              </div>
-              <span class="mini-pill" id="acc-wallet-pill">🪙 0 xu</span>
-            </div>
-            <button id="btn-auth-logout" class="dock-btn danger" style="width:100%;justify-content:center">Đăng xuất</button>
-          </div>
-          <div class="setting-hint" id="shop-status-msg"></div>
-        </div>
-
-        <div id="stab-shop" class="stab-panel hidden">
-          <div class="list-head">
-            <span>Vật phẩm trang trí (không ảnh hưởng luật cờ)</span>
-            <span class="mini-pill" id="shop-wallet-pill">Khách</span>
-          </div>
-          <div id="shop-catalog-list" class="online-list"></div>
-        </div>
-
-        <div id="stab-inventory" class="stab-panel hidden">
-          <div class="list-head">
-            <span>Bộ sưu tập đã sở hữu</span>
-            <button id="btn-refresh-inventory" class="mini-pill">↻ Làm mới</button>
-          </div>
-          <div id="inventory-list" class="online-list"></div>
         </div>
       </div>
     </div>
@@ -347,12 +242,12 @@
     <!-- Waiting Room / Matchmaking Modal -->
     <div id="waiting-modal" class="modal hidden">
       <div class="modal-card">
-        <div class="crest small">🌐</div>
+        <div class="crest"><i data-icon="online"></i></div>
         <h3 id="waiting-title">Đang chờ đối thủ...</h3>
         <p id="waiting-sub">Gửi mã phòng hoặc đường link bên dưới cho bạn bè để cùng vào trận:</p>
         <div id="waiting-code-box" class="room-code-box hidden">
           <strong id="waiting-room-code">------</strong>
-          <button id="btn-waiting-copy" class="dock-btn active">📋 Sao chép link mời</button>
+          <button id="btn-waiting-copy" class="dock-btn active"><i data-icon="link"></i> Sao chép link mời</button>
         </div>
         <button id="btn-waiting-cancel" class="dock-btn danger" style="margin-top:12px;width:100%;justify-content:center">Hủy / Quay lại</button>
       </div>
@@ -365,8 +260,8 @@
     <div id="settings-modal" class="modal hidden">
       <div class="modal-card settings-card">
         <div class="settings-head">
-          <h3>⚙ Cài Đặt Trò Chơi</h3>
-          <button id="btn-settings-close-x" class="icon-btn" title="Đóng">✕</button>
+          <h3>Cài đặt</h3>
+          <button id="btn-settings-close-x" class="icon-btn" title="Đóng" aria-label="Đóng"><i data-icon="close"></i></button>
         </div>
 
         <div class="setting-section">
@@ -394,7 +289,7 @@
         </div>
 
         <div class="setting-section">
-          <div class="mode-label">Bảng màu quân cờ (Hỗ trợ mù màu)</div>
+          <div class="mode-label">Màu bộ Medieval Kingdom và bàn cờ (hỗ trợ mù màu)</div>
           <div class="palette-grid">
             <button class="palette-card" data-palette="colorblind">
               <div class="swatches">
@@ -435,16 +330,16 @@
           </div>
           <div class="setting-row">
             <span>Âm thanh</span>
-            <button id="btn-sound" class="dock-btn active">🔊 Bật</button>
+            <button id="btn-sound" class="dock-btn active">Bật</button>
           </div>
         </div>
 
         <div class="setting-section">
           <div class="mode-label">Góc nhìn Camera</div>
           <div class="pill-row">
-            <button class="pill" id="btn-cam-tactical">🎥 Chiến thuật</button>
-            <button class="pill" id="btn-cam-top">🗺 Trên cao</button>
-            <button class="pill" id="btn-cam-overhead">⬇ Thẳng đứng</button>
+            <button class="pill" id="btn-cam-tactical">Chiến thuật</button>
+            <button class="pill" id="btn-cam-top">Trên cao</button>
+            <button class="pill" id="btn-cam-overhead">Thẳng đứng</button>
           </div>
         </div>
 
@@ -473,13 +368,13 @@
     <!-- Pawn Promotion Modal -->
     <div id="promo-modal" class="modal hidden">
       <div class="modal-card">
-        <h3>Phong Cấp Chiến Binh</h3>
-        <p>Chọn chức sắc mới cho Bộ Binh vừa tiến tới hàng cuối:</p>
+        <h3>Phong cấp</h3>
+        <p>Tốt đã tới hàng cuối, chọn quân thay thế:</p>
         <div class="promo-grid">
-          <button class="promo-btn" data-piece="q"><span>♕</span><strong>Sát Thủ</strong></button>
-          <button class="promo-btn" data-piece="r"><span>♖</span><strong>Chiến Binh</strong></button>
-          <button class="promo-btn" data-piece="b"><span>♗</span><strong>Pháp Sư</strong></button>
-          <button class="promo-btn" data-piece="n"><span>♘</span><strong>Kỵ Sĩ</strong></button>
+          <button class="promo-btn" data-piece="q"><span>♕</span><strong>Hậu</strong></button>
+          <button class="promo-btn" data-piece="r"><span>♖</span><strong>Xe</strong></button>
+          <button class="promo-btn" data-piece="b"><span>♗</span><strong>Tịnh</strong></button>
+          <button class="promo-btn" data-piece="n"><span>♘</span><strong>Mã</strong></button>
         </div>
       </div>
     </div>
@@ -487,7 +382,7 @@
     <!-- Game Over Overlay -->
     <div id="gameover-modal" class="modal hidden">
       <div class="modal-card">
-        <div class="crest small">👑</div>
+        <div class="crest"><i data-icon="crown"></i></div>
         <h2 id="go-title">CHIẾU HẾT!</h2>
         <p id="go-sub"></p>
         <div class="go-actions">

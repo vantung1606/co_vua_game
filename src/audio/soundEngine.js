@@ -95,6 +95,26 @@ export class SoundEngine {
     osc.stop(t + 0.1);
   }
 
+  /** Interface feedback: 'tap' for buttons, 'open' for pages, 'reward' for purchases and gifts, 'error' for refusals. */
+  playUi(kind = 'tap') {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const notes = { tap: [[660, 0, 0.05]], open: [[440, 0, 0.09], [660, 0.05, 0.12]], reward: [[523, 0, 0.16], [659, 0.08, 0.16], [784, 0.16, 0.3]], error: [[220, 0, 0.12], [180, 0.09, 0.16]] }[kind];
+    for (const [frequency, delay, length] of notes || []) {
+      const t = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.045, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + length + 0.02);
+    }
+  }
+
   playFootstep(heavy = false) {
     const ctx = this.ensureContext();
     if (!ctx) return;

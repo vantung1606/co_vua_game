@@ -1,0 +1,158 @@
+/* Pine lacquer, ivory, brass inlay; ember is kept for the one action that matters on a page. */
+:root {
+  --pine-950: #0b1512;
+  --pine-900: #10201a;
+  --pine-850: #152820;
+  --pine-800: #1b3229;
+  --pine-700: #274538;
+  --ivory: #f6eedc;
+  --sand: #bdb8a0;
+  --brass: #d6ab58;
+  --brass-ink: #21180a;
+  --ember: #c94f32;
+  --ember-lit: #dd6240;
+  --danger: #f08a74;
+  --leaf: #8fc07c;
+  --line: rgb(214 171 88 / 0.24);
+  --line-strong: rgb(214 171 88 / 0.55);
+  --glass: rgb(13 26 21 / 0.86);
+
+  --common: #aab3a4;
+  --rare: #74b7dc;
+  --epic: #bf97e8;
+  --legendary: #efb84f;
+
+  --display: 'Yeseva One', Georgia, serif;
+  --body: 'Be Vietnam Pro', system-ui, sans-serif;
+  --r-small: 6px;
+  --r: 10px;
+  --r-large: 16px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --shadow: 0 18px 44px rgb(4 10 8 / 0.5);
+
+  /* Side colours on the scoreboard; the colour-blind palette is the default */
+  --white-dot: #eef6ff;
+  --white-border: #0284c7;
+  --black-dot: #18181b;
+  --black-border: #f97316;
+}
+
+body[data-palette='classic'] {
+  --white-dot: #f8fafc;
+  --white-border: #facc15;
+  --black-dot: #4a1d24;
+  --black-border: #ef4444;
+}
+
+body[data-palette='mono'] {
+  --white-dot: #fff;
+  --white-border: #0f172a;
+  --black-dot: #09090b;
+  --black-border: #e2e8f0;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--pine-900);
+  color: var(--ivory);
+  font: 400 15px/1.5 var(--body);
+  -webkit-text-size-adjust: 100%;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+a {
+  color: var(--brass);
+  text-underline-offset: 3px;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--display);
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.hidden,
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+h1:focus {
+  outline: none;
+}
+
+.icon {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon.big {
+  width: 44px;
+  height: 44px;
+  color: var(--brass);
+  stroke-width: 1.2;
+}
+
+.muted {
+  color: var(--sand);
+}
+
+::selection {
+  background: var(--brass);
+  color: var(--brass-ink);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--pine-700) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
