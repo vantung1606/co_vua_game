@@ -434,17 +434,19 @@ function setCameraPreset(preset) {
   cameraPreset = preset === 'top' || preset === 'overhead' ? preset : 'tactical';
   const side = flipped ? -1 : 1;
   const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-  const overheadY = aspect < 1 ? Math.min(34, 22.8 / Math.max(0.66, aspect)) : 22.8;
+  const overheadY = aspect < 1 ? Math.min(35, 25.4 / Math.max(0.66, aspect)) : 25.4;
   const goalPos =
     cameraPreset === 'overhead'
-      ? new THREE.Vector3(0, overheadY, side * 0.22)
+      ? new THREE.Vector3(0, overheadY, side * 0.44)
       : cameraPreset === 'top'
         ? new THREE.Vector3(0, 19.6, side * 5.8)
         : new THREE.Vector3(0, 7.6, side * 14.8);
   const goalTarget =
     cameraPreset === 'tactical'
       ? new THREE.Vector3(0, 0.6, 0)
-      : new THREE.Vector3(0, 0, 0);
+      : cameraPreset === 'overhead'
+        ? new THREE.Vector3(0, 0, side * 0.2)
+        : new THREE.Vector3(0, 0, 0);
 
   // Orbit spherically around the board when flipping sides (avoids diving through pieces!)
   const s0 = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));

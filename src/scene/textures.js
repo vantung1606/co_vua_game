@@ -23,91 +23,65 @@ export function createTurfTexture(variant = 'light') {
   const ctx = c.getContext('2d');
 
   if (variant === 'light' || variant === 'ivory' || variant === 'mono-light') {
-    // Rich warm travertine sandstone (tuned softer to eliminate midday glare!)
-    ctx.fillStyle = variant === 'mono-light' ? '#d8dce2' : variant === 'ivory' ? '#dad2bd' : '#d6cab0';
+    // Ultra-clean matte board tiles (warm birch/maple default — zero blotchy noise!)
+    const baseHex = variant === 'mono-light' ? '#d9dde3' : variant === 'ivory' ? '#e3d2b0' : '#dfd2b5';
+    ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 420; i++) {
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const r = 14 + rand() * 52;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-      const p = rand();
-      g.addColorStop(0, p > 0.45 ? 'rgba(244, 238, 224, 0.20)' : 'rgba(154, 142, 118, 0.20)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (let i = 0; i < 1600; i++) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(242, 236, 222, 0.16)' : 'rgba(130, 120, 98, 0.14)';
-      ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2 + rand() * 3);
-    }
-    ctx.strokeStyle = 'rgba(244, 238, 224, 0.36)';
-    ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, 498, 498);
-    ctx.strokeStyle = 'rgba(128, 116, 94, 0.36)';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(18, 18, 476, 476);
-  } else if (variant === 'slate' || variant === 'mono-dark') {
-    // Colorblind-safe cool slate-blue / charcoal stone (eliminates red-green confusion!)
-    ctx.fillStyle = variant === 'mono-dark' ? '#4a4f57' : '#3d5870';
+
+    // Very subtle directional satin wood / honed travertine sheen
+    const grad = ctx.createLinearGradient(0, 0, 512, 512);
+    grad.addColorStop(0, 'rgba(255, 250, 240, 0.08)');
+    grad.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, 'rgba(90, 70, 48, 0.07)');
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 480; i++) {
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const r = 12 + rand() * 54;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-      const p = rand();
-      g.addColorStop(
-        0,
-        variant === 'mono-dark'
-          ? (p > 0.48 ? 'rgba(116, 122, 132, 0.22)' : 'rgba(34, 38, 44, 0.28)')
-          : (p > 0.48 ? 'rgba(92, 128, 158, 0.24)' : 'rgba(28, 44, 62, 0.28)')
-      );
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
+
+    for (let i = 0; i < 48; i++) {
+      const y = (i / 48) * 512 + (rand() - 0.5) * 8;
+      ctx.strokeStyle = rand() > 0.5 ? 'rgba(255, 250, 238, 0.07)' : 'rgba(120, 96, 68, 0.06)';
+      ctx.lineWidth = 2 + rand() * 5;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(170, y + (rand() - 0.5) * 14, 340, y + (rand() - 0.5) * 14, 512, y);
+      ctx.stroke();
     }
-    for (let i = 0; i < 1800; i++) {
-      ctx.fillStyle = rand() > 0.48 ? 'rgba(180, 204, 224, 0.14)' : 'rgba(18, 28, 38, 0.18)';
-      ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3.5, 2 + rand() * 3.5);
-    }
-    ctx.strokeStyle = 'rgba(190, 214, 232, 0.22)';
-    ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, 498, 498);
-    ctx.strokeStyle = 'rgba(22, 34, 46, 0.46)';
+
+    // Crisp hairline bevel edge
+    ctx.strokeStyle = 'rgba(255, 252, 244, 0.28)';
     ctx.lineWidth = 6;
-    ctx.strokeRect(18, 18, 476, 476);
-  } else if (variant === 'dark') {
-    // Rich mossy emerald-jade slate (pops bright steel/blue/gold Adventurers beautifully!)
-    ctx.fillStyle = '#4c7958';
+    ctx.strokeRect(4, 4, 504, 504);
+    ctx.strokeStyle = 'rgba(96, 78, 56, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(10, 10, 492, 492);
+  } else if (variant === 'slate' || variant === 'mono-dark' || variant === 'dark') {
+    // Clean harmonious dark tiles: warm walnut (colorblind-safe!), cool slate (mono), calm sage (classic)
+    const baseHex = variant === 'mono-dark' ? '#6a727e' : variant === 'slate' ? '#826044' : '#5e7e64';
+    ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 480; i++) {
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const r = 12 + rand() * 54;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-      const p = rand();
-      g.addColorStop(0, p > 0.48 ? 'rgba(104, 162, 106, 0.24)' : 'rgba(34, 62, 46, 0.28)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
+
+    const grad = ctx.createLinearGradient(0, 0, 512, 512);
+    grad.addColorStop(0, 'rgba(255, 246, 230, 0.07)');
+    grad.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, 'rgba(22, 16, 12, 0.10)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    for (let i = 0; i < 48; i++) {
+      const y = (i / 48) * 512 + (rand() - 0.5) * 8;
+      ctx.strokeStyle = rand() > 0.5 ? 'rgba(255, 244, 224, 0.055)' : 'rgba(28, 20, 14, 0.075)';
+      ctx.lineWidth = 2 + rand() * 5;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(170, y + (rand() - 0.5) * 14, 340, y + (rand() - 0.5) * 14, 512, y);
+      ctx.stroke();
     }
-    for (let i = 0; i < 1800; i++) {
-      ctx.fillStyle = rand() > 0.48 ? 'rgba(130, 188, 118, 0.16)' : 'rgba(26, 48, 34, 0.18)';
-      ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3.5, 2 + rand() * 3.5);
-    }
-    ctx.strokeStyle = 'rgba(140, 192, 134, 0.26)';
-    ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, 498, 498);
-    ctx.strokeStyle = 'rgba(28, 52, 36, 0.44)';
+
+    ctx.strokeStyle = 'rgba(255, 246, 230, 0.14)';
     ctx.lineWidth = 6;
-    ctx.strokeRect(18, 18, 476, 476);
+    ctx.strokeRect(4, 4, 504, 504);
+    ctx.strokeStyle = 'rgba(20, 14, 10, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(10, 10, 492, 492);
   } else {
     // Lush sunlit KayKit-harmonized spring emerald meadow terrain
     ctx.fillStyle = '#5c944c';
