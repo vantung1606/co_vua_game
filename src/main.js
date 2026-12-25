@@ -83,9 +83,9 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.maxPolarAngle = Math.PI * 0.46;
-controls.minPolarAngle = 0.16;
+controls.minPolarAngle = 0.008;
 controls.minDistance = 5.2;
-controls.maxDistance = 30;
+controls.maxDistance = 36;
 controls.target.set(0, 0.4, 0);
 
 // Smart shadow refresh helper (avoids re-rendering 1024x1024 shadow map 60x/s while board sits idle!)
@@ -431,16 +431,20 @@ function syncAutoFlipForTurn(delayMs = 240) {
 
 function setCameraPreset(preset) {
   orbitVictory = false;
-  cameraPreset = preset;
+  cameraPreset = preset === 'top' || preset === 'overhead' ? preset : 'tactical';
   const side = flipped ? -1 : 1;
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  const overheadY = aspect < 1 ? Math.min(34, 22.8 / Math.max(0.66, aspect)) : 22.8;
   const goalPos =
-    preset === 'top'
-      ? new THREE.Vector3(0, 20.5, side * 1.4)
-      : new THREE.Vector3(0, 7.6, side * 14.8);
+    cameraPreset === 'overhead'
+      ? new THREE.Vector3(0, overheadY, side * 0.22)
+      : cameraPreset === 'top'
+        ? new THREE.Vector3(0, 19.6, side * 5.8)
+        : new THREE.Vector3(0, 7.6, side * 14.8);
   const goalTarget =
-    preset === 'top'
-      ? new THREE.Vector3(0, 0, 0)
-      : new THREE.Vector3(0, 0.6, 0);
+    cameraPreset === 'tactical'
+      ? new THREE.Vector3(0, 0.6, 0)
+      : new THREE.Vector3(0, 0, 0);
 
   // Orbit spherically around the board when flipping sides (avoids diving through pieces!)
   const s0 = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
@@ -471,10 +475,13 @@ function setCameraPreset(preset) {
 
   const toggleBtn = document.getElementById('btn-cam-toggle');
   if (toggleBtn) {
-    toggleBtn.innerHTML = preset === 'top' ? '🎥 <span>Chiến thuật</span>' : '🗺 <span>Trên cao</span>';
+    if (cameraPreset === 'tactical') toggleBtn.innerHTML = '🗺 <span>Trên cao</span>';
+    else if (cameraPreset === 'top') toggleBtn.innerHTML = '⬇ <span>Thẳng đứng</span>';
+    else toggleBtn.innerHTML = '🎥 <span>Chiến thuật</span>';
   }
-  document.getElementById('btn-cam-tactical')?.classList.toggle('active', preset === 'tactical');
-  document.getElementById('btn-cam-top')?.classList.toggle('active', preset === 'top');
+  document.getElementById('btn-cam-tactical')?.classList.toggle('active', cameraPreset === 'tactical');
+  document.getElementById('btn-cam-top')?.classList.toggle('active', cameraPreset === 'top');
+  document.getElementById('btn-cam-overhead')?.classList.toggle('active', cameraPreset === 'overhead');
 }
 
 // ---- Execute Legal Move with Full 3D Choreography ----
@@ -957,11 +964,14 @@ document.getElementById('btn-undo').addEventListener('click', () => {
   syncAutoFlipForTurn(0);
 });
 
+const CAM_ORDER = ['tactical', 'top', 'overhead'];
 document.getElementById('btn-cam-toggle').addEventListener('click', () => {
-  setCameraPreset(cameraPreset === 'top' ? 'tactical' : 'top');
+  const next = CAM_ORDER[(CAM_ORDER.indexOf(cameraPreset) + 1) % CAM_ORDER.length];
+  setCameraPreset(next);
 });
 document.getElementById('btn-cam-tactical').addEventListener('click', () => setCameraPreset('tactical'));
 document.getElementById('btn-cam-top').addEventListener('click', () => setCameraPreset('top'));
+document.getElementById('btn-cam-overhead').addEventListener('click', () => setCameraPreset('overhead'));
 document.getElementById('btn-flip').addEventListener('click', () => {
   cancelPendingFlip();
   flipped = !flipped;
