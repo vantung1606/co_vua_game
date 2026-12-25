@@ -22,6 +22,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'hi
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.90;
@@ -86,8 +88,14 @@ controls.minDistance = 5.2;
 controls.maxDistance = 30;
 controls.target.set(0, 0.4, 0);
 
+// Smart shadow refresh helper (avoids re-rendering 1024x1024 shadow map 60x/s while board sits idle!)
+let shadowIdleTimer = 0;
+function markShadowDirty() {
+  if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+}
+
 // World, Board, VFX, Audio, GLB Loader
-const steppeWorld = buildSteppeWorld(scene);
+const steppeWorld = buildSteppeWorld(scene, { onPropLoaded: markShadowDirty });
 const board3D = new ChessBoard3D(scene);
 const effects = new BattleEffects(scene);
 const sound = new SoundEngine();
@@ -262,6 +270,7 @@ function clearPieces() {
     piecesGroup.remove(mesh);
   }
   pieceMeshes.clear();
+  markShadowDirty();
 }
 
 function spawnPiecesFromBoard() {
@@ -280,6 +289,7 @@ function spawnPiecesFromBoard() {
       pieceMeshes.set(cell.square, mesh);
     }
   }
+  markShadowDirty();
 }
 
 function setBadgesVisible(visible) {
@@ -770,10 +780,14 @@ function applySpeed(mode) {
 
 const QUALITY_ORDER = ['smooth', 'balanced', 'high'];
 const QUALITY_PRESETS = {
-  smooth: { label: 'Mượt', maxDpr: 1.0, shadows: false, shadowSize: 512, soft: false, throttle: true },
-  balanced: { label: 'Cân bằng', maxDpr: 1.25, shadows: true, shadowSize: 1024, soft: false, throttle: true },
-  high: { label: 'Cao', maxDpr: 1.75, shadows: true, shadowSize: 2048, soft: true, throttle: false },
+  smooth: { label: 'Mượt', maxDpr: 1.0, minDpr: 0.75, shadows: false, shadowSize: 512, soft: false, throttle: true },
+  balanced: { label: 'Cân bằng', maxDpr: 1.25, minDpr: 0.88, shadows: true, shadowSize: 1024, soft: false, throttle: true },
+  high: { label: 'Cao', maxDpr: 1.75, minDpr: 1.15, shadows: true, shadowSize: 2048, soft: true, throttle: false },
 };
+let activeDpr = 1.0;
+let fpsWindowTime = 0;
+let fpsWindowFrames = 0;
+let highFpsStreak = 0;
 let qualityLevel = 'balanced';
 try {
   const savedQuality = localStorage.getItem('steppe_chess_quality');
@@ -795,7 +809,11 @@ function applyQuality(level) {
   const targetType = cfg.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   const prevType = renderer.shadowMap.type;
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
+  activeDpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
+  renderer.setPixelRatio(activeDpr);
+  highFpsStreak = 0;
+  fpsWindowTime = 0;
+  fpsWindowFrames = 0;
   renderer.shadowMap.enabled = cfg.shadows;
   renderer.shadowMap.type = targetType;
   sunLight.castShadow = cfg.shadows;
@@ -971,10 +989,12 @@ document.getElementById('btn-toggle-panel').addEventListener('click', (e) => {
 // Resize
 window.addEventListener('resize', () => {
   const maxDpr = QUALITY_PRESETS[qualityLevel]?.maxDpr ?? 1.25;
+  activeDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+  renderer.setPixelRatio(activeDpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  markShadowDirty();
 });
 
 // Initial live diorama behind the title screen (preload any drop-in .glb models first!)
@@ -1050,7 +1070,8 @@ function animate() {
   // Stop auto-transition if user manually grabs camera
   controls.update();
 
-  // Animate steppe world (swaying grass, banners, flames, clouds, pollen) + GLB skeletons
+  // Single unified animation tick: tweens, world, board, GLB skeletons, idle & VFX!
+  animator.update(dt);
   steppeWorld.update(elapsed, dt);
   board3D.update(elapsed);
   glbManager.update(dt, QUALITY_PRESETS[qualityLevel]?.throttle ?? true);
@@ -1066,6 +1087,48 @@ function animate() {
     const s = effects.shakeIntensity;
     camera.position.x += (Math.random() - 0.5) * s;
     camera.position.y += (Math.random() - 0.5) * s * 0.65;
+  }
+
+  // Smart Shadow Cache: full-rate only during moves/duels; calm ~1Hz refresh while idle!
+  if (renderer.shadowMap.enabled) {
+    if (busy || animator.activeTweens.length > 0) {
+      shadowIdleTimer = 0;
+      renderer.shadowMap.needsUpdate = true;
+    } else {
+      shadowIdleTimer += dt;
+      if (shadowIdleTimer >= 1.0) {
+        shadowIdleTimer = 0;
+        renderer.shadowMap.needsUpdate = true;
+      }
+    }
+  }
+
+  // Gentle Adaptive Dynamic Pixel Ratio for steady smooth FPS on integrated GPUs
+  if (!document.hidden && dt > 0 && dt < 0.049) {
+    fpsWindowTime += dt;
+    fpsWindowFrames += 1;
+    if (fpsWindowTime >= 1.25) {
+      const avgFps = fpsWindowFrames / fpsWindowTime;
+      const cfg = QUALITY_PRESETS[qualityLevel] || QUALITY_PRESETS.balanced;
+      const maxDpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
+      const minDpr = Math.min(maxDpr, cfg.minDpr);
+      if (avgFps < 44 && activeDpr > minDpr + 0.02) {
+        activeDpr = Math.max(minDpr, +(activeDpr - 0.1).toFixed(2));
+        renderer.setPixelRatio(activeDpr);
+        highFpsStreak = 0;
+      } else if (avgFps > 57 && activeDpr < maxDpr - 0.02) {
+        highFpsStreak += 1;
+        if (highFpsStreak >= 2) {
+          activeDpr = Math.min(maxDpr, +(activeDpr + 0.08).toFixed(2));
+          renderer.setPixelRatio(activeDpr);
+          highFpsStreak = 0;
+        }
+      } else {
+        highFpsStreak = 0;
+      }
+      fpsWindowTime = 0;
+      fpsWindowFrames = 0;
+    }
   }
 
   renderer.render(scene, camera);

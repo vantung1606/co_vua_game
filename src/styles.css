@@ -1,6 +1,6 @@
 :root {
-  --bg-glass: rgba(18, 22, 18, 0.72);
-  --bg-glass-strong: rgba(16, 20, 16, 0.88);
+  --bg-glass: rgba(15, 20, 18, 0.84);
+  --bg-glass-strong: rgba(14, 18, 16, 0.92);
   --border-gold: rgba(232, 194, 102, 0.42);
   --gold: #f5cc6a;
   --gold-deep: #c9922c;
@@ -217,7 +217,6 @@ body {
   border-radius: 16px;
   background: var(--bg-glass);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(8px);
   min-width: 160px;
   transition: all 0.2s ease;
 }
@@ -309,7 +308,6 @@ body {
   border-radius: 16px;
   background: var(--bg-glass-strong);
   border: 1px solid var(--border-gold);
-  backdrop-filter: blur(10px);
   text-align: center;
 }
 
@@ -368,7 +366,6 @@ body {
   border-radius: 16px;
   background: var(--bg-glass);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(8px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -437,7 +434,6 @@ body {
   background: var(--bg-glass-strong);
   border: 1px solid var(--border-gold);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(12px);
   max-width: calc(100vw - 20px);
   overflow-x: auto;
   scrollbar-width: none;
@@ -488,8 +484,8 @@ body {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(10, 12, 10, 0.68);
-  backdrop-filter: blur(5px);
+  background: rgba(10, 12, 10, 0.78);
+  backdrop-filter: blur(3px);
 }
 
 .modal-card {

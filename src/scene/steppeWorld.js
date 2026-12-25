@@ -124,7 +124,7 @@ function polishWorldProp(obj, castShadow = true) {
   });
 }
 
-export function buildSteppeWorld(scene) {
+export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   const animatables = {
     grassUniforms: null,
     banners: [],
@@ -361,12 +361,14 @@ export function buildSteppeWorld(scene) {
       wrap.position.set(x, terrainHeight(x, z) + yOffset, z);
       wrap.rotation.y = rotY;
       animatables.worldPropsGroup.add(wrap);
+      onPropLoaded?.();
       return wrap;
     }
     inst.scale.setScalar(scale);
     inst.position.set(x, terrainHeight(x, z) + yOffset, z);
     inst.rotation.y = rotY;
     animatables.worldPropsGroup.add(inst);
+    onPropLoaded?.();
     return inst;
   };
 
@@ -499,6 +501,28 @@ export function buildSteppeWorld(scene) {
   const blackBannerTex = bannerTexCache.colorblind.b;
   const poleMat = new THREE.MeshStandardMaterial({ color: '#5b3c24', roughness: 0.68, metalness: 0.25 });
   const finialMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.24, metalness: 0.88 });
+  // Shared time uniform drives ALL 8 war banners & 120 pollen motes purely on GPU (0% CPU!)
+  const bannerTimeUniform = { value: 0 };
+  const makeBannerMat = (map, phase) => {
+    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.72, side: THREE.DoubleSide });
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = bannerTimeUniform;
+      shader.uniforms.uPhase = { value: phase };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uPhase;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           float bFactor = clamp(-position.y / 2.55, 0.0, 1.0);
+           float bWave = sin(uTime * 2.8 + position.y * 2.1 + position.x * 1.4 + uPhase) * 0.28 * bFactor
+                       + sin(uTime * 4.5 + position.y * 3.0 + uPhase) * 0.07 * bFactor;
+           transformed.z += bWave;`
+        );
+    };
+    mat.customProgramCacheKey = () => 'steppe-banner-wave';
+    return mat;
+  };
+
   [
     [-10.8,  4.0, 'w'], [-10.8,  8.2, 'w'], [10.8,  4.0, 'w'], [10.8,  8.2, 'w'],
     [-10.8, -4.0, 'b'], [-10.8, -8.2, 'b'], [10.8, -4.0, 'b'], [10.8, -8.2, 'b'],
@@ -519,12 +543,12 @@ export function buildSteppeWorld(scene) {
     clothGeo.translate(0, -1.275, 0);
     const cloth = new THREE.Mesh(
       clothGeo,
-      new THREE.MeshStandardMaterial({ map: side === 'w' ? whiteBannerTex : blackBannerTex, roughness: 0.72, side: THREE.DoubleSide })
+      makeBannerMat(side === 'w' ? whiteBannerTex : blackBannerTex, idx * 0.9)
     );
     cloth.position.set(0, 5.38, 0.05);
     cloth.castShadow = true;
     g.add(cloth);
-    animatables.banners.push({ mesh: cloth, side, basePositions: Float32Array.from(clothGeo.attributes.position.array), phase: idx * 0.9 });
+    animatables.banners.push({ mesh: cloth, side });
     g.position.set(bx, terrainHeight(bx, bz), bz);
     g.rotation.y = bx < 0 ? 0.35 : -0.35;
     scene.add(g);
@@ -547,26 +571,54 @@ export function buildSteppeWorld(scene) {
     animatables.clouds.push({ group: cg, speed: 0.45 + Math.random() * 0.5 });
   }
 
-  // --- Warm Golden Sunlit Fireflies / Pollen Motes ---
+  // --- Warm Golden Sunlit Fireflies / Pollen Motes (100% GPU vertex shader, 0% CPU!) ---
   const moteCount = 120;
   const motePos = new Float32Array(moteCount * 3);
+  const moteSeed = new Float32Array(moteCount);
   for (let i = 0; i < moteCount; i++) {
     motePos[i * 3] = (Math.random() - 0.5) * 38;
     motePos[i * 3 + 1] = 0.4 + Math.random() * 6.5;
     motePos[i * 3 + 2] = (Math.random() - 0.5) * 38;
+    moteSeed[i] = Math.random() * 62.8;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+  moteGeo.setAttribute('aSeed', new THREE.BufferAttribute(moteSeed, 1));
+  const pollenUniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color('#fff2a6') },
+  };
   const pollen = new THREE.Points(
     moteGeo,
-    new THREE.PointsMaterial({
-      map: createSoftParticleTexture(),
-      color: '#fff6b0',
-      size: 0.14,
+    new THREE.ShaderMaterial({
+      uniforms: pollenUniforms,
       transparent: true,
-      opacity: 0.62,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute float aSeed;
+        uniform float uTime;
+        varying float vAlpha;
+        void main() {
+          vec3 p = position;
+          float speed = 0.28 + fract(aSeed * 1.37) * 0.16;
+          p.x = mod(p.x + 19.0 + uTime * speed, 38.0) - 19.0;
+          p.y = 0.35 + mod(p.y - 0.35 + sin(uTime * 0.85 + aSeed) * 0.45 + 6.5, 6.5);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_PointSize = clamp(24.0 / -mv.z, 2.0, 9.0);
+          vAlpha = 0.35 + 0.35 * sin(uTime * 1.7 + aSeed * 2.1);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        varying float vAlpha;
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5));
+          float glow = smoothstep(0.5, 0.05, d);
+          gl_FragColor = vec4(uColor, glow * vAlpha);
+        }
+      `,
     })
   );
   scene.add(pollen);
@@ -612,19 +664,8 @@ export function buildSteppeWorld(scene) {
     },
     update(time, dt) {
       grassUniforms.uTime.value = time;
-      for (const b of animatables.banners) {
-        const attr = b.mesh.geometry.attributes.position;
-        const base = b.basePositions;
-        for (let i = 0; i < attr.count; i++) {
-          const by = base[i * 3 + 1];
-          const bx = base[i * 3];
-          const factor = THREE.MathUtils.clamp(-by / 2.55, 0, 1);
-          const wave = Math.sin(time * 2.8 + by * 2.1 + bx * 1.4 + b.phase) * 0.28 * factor
-                     + Math.sin(time * 4.5 + by * 3.0 + b.phase) * 0.07 * factor;
-          attr.setZ(i, base[i * 3 + 2] + wave);
-        }
-        attr.needsUpdate = true;
-      }
+      bannerTimeUniform.value = time;
+      pollenUniforms.uTime.value = time;
       for (const f of animatables.flames) {
         const s = 0.9 + Math.sin(time * 11 + f.phase) * 0.12 + Math.sin(time * 19 + f.phase) * 0.06;
         f.mesh.scale.set(1, s, 1);
@@ -639,18 +680,6 @@ export function buildSteppeWorld(scene) {
       }
       for (const fan of animatables.windmillBlades) {
         fan.rotation.z -= dt * 0.95;
-      }
-      if (animatables.pollenPoints) {
-        const pa = animatables.pollenPoints.geometry.attributes.position;
-        for (let i = 0; i < pa.count; i++) {
-          let x = pa.getX(i) + (0.28 + Math.sin(time * 0.6 + i) * 0.14) * dt;
-          let y = pa.getY(i) + Math.sin(time * 0.9 + i * 0.7) * 0.1 * dt;
-          if (x > 19) x = -19;
-          if (y < 0.3) y = 6.5;
-          pa.setX(i, x);
-          pa.setY(i, y);
-        }
-        pa.needsUpdate = true;
       }
     },
   };

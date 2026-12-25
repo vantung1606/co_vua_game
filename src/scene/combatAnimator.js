@@ -1,9 +1,5 @@
 import * as THREE from 'three';
 
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
 }
@@ -106,6 +102,8 @@ export class CombatAnimator {
     this.onCameraRelease = onCameraRelease;
     this.onBattleBanner = onBattleBanner;
     this.speedMode = 'cinematic'; // 'cinematic' | 'fast' | 'instant'
+    this.activeTweens = [];
+    this.activeTimers = [];
   }
 
   getSpeedScale() {
@@ -114,18 +112,41 @@ export class CombatAnimator {
     return 1;
   }
 
+  /** Frame-synced tween driven by main animate(dt) loop — zero phase jitter! */
   animateTween(durationMs, onStep) {
-    const dur = Math.max(40, durationMs * this.getSpeedScale());
+    const dur = Math.max(0.04, (durationMs * this.getSpeedScale()) / 1000);
     return new Promise((resolve) => {
-      const start = performance.now();
-      const tick = (now) => {
-        const t = Math.min(1, (now - start) / dur);
-        onStep(t);
-        if (t < 1) requestAnimationFrame(tick);
-        else resolve();
-      };
-      requestAnimationFrame(tick);
+      this.activeTweens.push({ elapsed: 0, dur, onStep, resolve });
     });
+  }
+
+  /** Frame-synced delay driven by main animate(dt) loop (stays in lockstep with game render!). */
+  waitMs(ms) {
+    const dur = Math.max(0.016, ms / 1000);
+    return new Promise((resolve) => {
+      this.activeTimers.push({ elapsed: 0, dur, resolve });
+    });
+  }
+
+  update(dt) {
+    for (let i = this.activeTweens.length - 1; i >= 0; i--) {
+      const tw = this.activeTweens[i];
+      tw.elapsed += dt;
+      const t = Math.min(1, tw.elapsed / tw.dur);
+      tw.onStep(t);
+      if (t >= 1) {
+        this.activeTweens.splice(i, 1);
+        tw.resolve();
+      }
+    }
+    for (let i = this.activeTimers.length - 1; i >= 0; i--) {
+      const tm = this.activeTimers[i];
+      tm.elapsed += dt;
+      if (tm.elapsed >= tm.dur) {
+        this.activeTimers.splice(i, 1);
+        tm.resolve();
+      }
+    }
   }
 
   faceToward(piece, targetPos) {
@@ -335,7 +356,7 @@ export class CombatAnimator {
           this.effects.spawnRuneSigil(toPos, pal.magic, 1.25, 0.95);
           this.glbManager?.playAction(attacker, 'attack', 0.1);
           this.sound.playMagicCast();
-          await wait(Math.max(80, 290 * speed));
+          await this.waitMs(Math.max(80, 290 * speed));
           this.effects.spawnMagicBeam(fromPos, toPos, pal.magic);
           this.effects.spawnJudgmentPillar(toPos, pal.magic, 7.5, 0.72, 0.56);
           this.sound.playMagicImpact();
@@ -353,17 +374,17 @@ export class CombatAnimator {
           const waveDur = Math.max(0.24, Math.min(0.54, dist * 0.068));
           this.effects.spawnQueenBladeVolley(fromPos, toPos, pal.magic, waveDur);
           this.effects.spawnRuneSigil(toPos, pal.magic, 1.35, 0.75);
-          await wait(Math.max(90, (waveDur * 1000 + 80) * speed));
+          await this.waitMs(Math.max(90, (waveDur * 1000 + 80) * speed));
           this.sound.playMagicImpact();
         } else if (type === 'r' && isRangedSkill) {
           // ROOK (Ranged) — "Trọng Trảm Địa Chấn": Massive ground-cleaving kiếm khí wave tearing dust!
           this.glbManager?.playAction(attacker, 'attack', 0.1);
-          await wait(Math.max(70, 240 * speed));
+          await this.waitMs(Math.max(70, 240 * speed));
           const waveDur = Math.max(0.28, Math.min(0.58, dist * 0.072));
           this.effects.spawnSwordWave(fromPos, toPos, pal.magic, { style: 'rook', duration: waveDur });
           this.sound.playWeaponClash('r');
           this.effects.addShake(0.22);
-          await wait(Math.max(90, (waveDur * 1000 + 70) * speed));
+          await this.waitMs(Math.max(90, (waveDur * 1000 + 70) * speed));
           this.sound.playWeaponClash('r');
         } else if (type === 'n' && isRangedSkill) {
           // KNIGHT (Ranged L-Jump) — "Lôi Kỵ Phi Kiếm": Rear up + horned crescent cavalry wave!
@@ -379,7 +400,7 @@ export class CombatAnimator {
           const waveDur = Math.max(0.26, Math.min(0.48, dist * 0.08));
           this.effects.spawnSwordWave(fromPos, toPos, pal.magic, { style: 'horse', duration: waveDur, arcLift: 0.75 });
           this.sound.playWeaponClash('n');
-          await wait(Math.max(90, (waveDur * 1000 + 70) * speed));
+          await this.waitMs(Math.max(90, (waveDur * 1000 + 70) * speed));
         } else {
           // Close-range melee signature skills!
           if (type !== 'b') {
@@ -402,7 +423,7 @@ export class CombatAnimator {
             this.sound.playWeaponClash('q');
           } else if (type === 'r') {
             // Close Rook: colossal ground slam + double shockwave!
-            await wait(Math.max(60, 260 * speed));
+            await this.waitMs(Math.max(60, 260 * speed));
             this.effects.spawnSlashArc(impactPos, atkYaw, pal.magic, 1.5);
             this.effects.spawnShockwave(toPos, pal.magic, 3.8);
             this.effects.spawnShockwave(toPos, '#ffffff', 2.2);
@@ -411,20 +432,20 @@ export class CombatAnimator {
             this.sound.playWeaponClash('r');
           } else if (type === 'k') {
             // King: Royal Sky-Drop Judgment pillar!
-            await wait(Math.max(60, 260 * speed));
+            await this.waitMs(Math.max(60, 260 * speed));
             this.effects.spawnJudgmentPillar(toPos, pal.magic, 8.8, 0.92, 0.65);
             this.effects.spawnSlashArc(impactPos, atkYaw, '#fde047', 1.35);
             this.sound.playWeaponClash('k');
           } else if (type === 'p') {
             // Pawn: Playful crisp double-X cross slash!
-            await wait(Math.max(60, 220 * speed));
+            await this.waitMs(Math.max(60, 220 * speed));
             this.effects.spawnCrossSlash(impactPos, atkYaw, pal.magic, 1.08);
             this.effects.spawnSparks(impactPos, pal.magic, 24);
             this.effects.spawnShockwave(toPos, pal.magic, 2.2);
             this.sound.playWeaponClash('p');
           } else {
             // Close Knight impact thrust!
-            await wait(Math.max(60, 240 * speed));
+            await this.waitMs(Math.max(60, 240 * speed));
             this.effects.spawnSlashArc(impactPos, atkYaw, pal.magic, 1.3);
             this.effects.spawnSparks(impactPos, pal.magic, 30);
             this.effects.spawnShockwave(toPos, pal.magic, 2.8);
@@ -444,7 +465,7 @@ export class CombatAnimator {
         });
         this.effects.spawnMagicBeam(fromPos, toPos, pal.magic);
         this.sound.playMagicImpact();
-        await wait(Math.max(30, 80 * speed));
+        await this.waitMs(Math.max(30, 80 * speed));
         if (heroRig.orb) heroRig.orb.scale.setScalar(1);
       } else if (heroRig && type === 'q') {
         // QUEEN (Medieval): spinning sword slash with real bone swing!
@@ -490,14 +511,14 @@ export class CombatAnimator {
       }
 
       this.effects.addShake(type === 'r' || type === 'q' ? 0.34 : 0.24);
-      await wait(Math.max(25, 85 * speed));
+      await this.waitMs(Math.max(25, 85 * speed));
       await this.playDefenderDeath(defender, toPos, dir, pal.magic);
       await this.walkTo(attacker, attacker.position.clone(), toPos, isRangedSkill ? 440 : 240, type === 'n' ? 0.65 : isRangedSkill ? 0.22 : 0.12);
       if (hasRigged) this.glbManager?.playAction(attacker, 'idle', 0.2);
       resetWarriorPose(attacker);
       attacker.userData.animating = false;
       if (this.speedMode === 'cinematic') {
-        await wait(140 * speed);
+        await this.waitMs(140 * speed);
         this.onBattleBanner?.(null);
         this.onCameraRelease?.();
       }
@@ -523,7 +544,7 @@ export class CombatAnimator {
       this.effects.addShake(0.28);
 
       // Hit-stop impact flash
-      await wait(Math.max(25, 75 * speed));
+      await this.waitMs(Math.max(25, 75 * speed));
       if (aRig.weapon?.userData?.orb) {
         aRig.weapon.userData.orb.scale.setScalar(1);
       }
@@ -557,7 +578,7 @@ export class CombatAnimator {
       this.effects.spawnDust(toPos, 14, 0.7);
       this.effects.addShake(0.32);
 
-      await wait(Math.max(25, 85 * speed));
+      await this.waitMs(Math.max(25, 85 * speed));
       await this.playDefenderDeath(defender, toPos, dir, pal.magic);
       await this.walkTo(attacker, stopPos, toPos, 280, 0.1);
     } else if (type === 'r') {
@@ -586,7 +607,7 @@ export class CombatAnimator {
       this.effects.spawnSparks(toPos.clone().add(new THREE.Vector3(0, 0.9, 0)), '#fef08a', 26);
       this.effects.addShake(0.38);
 
-      await wait(Math.max(30, 95 * speed));
+      await this.waitMs(Math.max(30, 95 * speed));
       await this.playDefenderDeath(defender, toPos, dir, pal.magic);
       await this.walkTo(attacker, stopPos, toPos, 260, 0);
     } else if (type === 'q') {
@@ -610,7 +631,7 @@ export class CombatAnimator {
       this.sound.playWeaponClash('q');
       this.effects.addShake(0.3);
 
-      await wait(Math.max(25, 80 * speed));
+      await this.waitMs(Math.max(25, 80 * speed));
       await this.playDefenderDeath(defender, toPos, dir, pal.magic);
       await this.walkTo(attacker, stopPos, toPos, 250, 0);
     } else if (type === 'k') {
@@ -631,7 +652,7 @@ export class CombatAnimator {
       this.sound.playWeaponClash('k');
       this.effects.addShake(0.28);
 
-      await wait(Math.max(25, 85 * speed));
+      await this.waitMs(Math.max(25, 85 * speed));
       await this.playDefenderDeath(defender, toPos, dir, pal.magic);
       await this.walkTo(attacker, stopPos, toPos, 240, 0);
     } else {
@@ -656,7 +677,7 @@ export class CombatAnimator {
       this.effects.spawnDust(toPos, 8, 0.45);
       this.effects.addShake(0.2);
 
-      await wait(Math.max(20, 70 * speed));
+      await this.waitMs(Math.max(20, 70 * speed));
       await this.playDefenderDeath(defender, toPos, dir, pal.magic);
       await this.walkTo(attacker, attacker.position.clone(), toPos, 230, 0);
     }
@@ -665,7 +686,7 @@ export class CombatAnimator {
     attacker.userData.animating = false;
 
     if (this.speedMode === 'cinematic') {
-      await wait(140 * speed);
+      await this.waitMs(140 * speed);
       this.onBattleBanner?.(null);
       this.onCameraRelease?.();
     }
@@ -679,7 +700,7 @@ export class CombatAnimator {
     this.sound.playFall();
     if (defender.userData.isGlb && defender.userData.actions?.death) {
       this.glbManager?.playAction(defender, 'death', 0.12);
-      await wait(Math.max(120, 680 * this.getSpeedScale()));
+      await this.waitMs(Math.max(120, 680 * this.getSpeedScale()));
       this.effects.spawnDust(defender.position, 10, 0.55);
       this.effects.spawnSoulDissolve(defender.position, dissolveColor, 26);
       await this.animateTween(360, (t) => {
@@ -717,7 +738,7 @@ export class CombatAnimator {
     this.sound.playFall();
     if (king.userData.isGlb && king.userData.actions?.death) {
       this.glbManager?.playAction(king, 'death', 0.15);
-      await wait(950);
+      await this.waitMs(950);
     } else if (rig) {
       await this.animateTween(1100, (t) => {
         const e = easeOutCubic(t);
