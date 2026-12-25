@@ -23,8 +23,8 @@ export function createTurfTexture(variant = 'light') {
   const ctx = c.getContext('2d');
 
   if (variant === 'light' || variant === 'ivory' || variant === 'mono-light') {
-    // Sun-warmed cream travertine sandstone (extra bright ivory in colorblind/mono modes)
-    ctx.fillStyle = variant === 'mono-light' ? '#f1f3f5' : variant === 'ivory' ? '#f0ead8' : '#e7dcc0';
+    // Rich warm travertine sandstone (tuned softer to eliminate midday glare!)
+    ctx.fillStyle = variant === 'mono-light' ? '#d8dce2' : variant === 'ivory' ? '#dad2bd' : '#d6cab0';
     ctx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 420; i++) {
       const x = rand() * 512;
@@ -32,7 +32,7 @@ export function createTurfTexture(variant = 'light') {
       const r = 14 + rand() * 52;
       const g = ctx.createRadialGradient(x, y, 2, x, y, r);
       const p = rand();
-      g.addColorStop(0, p > 0.45 ? 'rgba(255, 252, 242, 0.28)' : 'rgba(190, 178, 152, 0.18)');
+      g.addColorStop(0, p > 0.45 ? 'rgba(244, 238, 224, 0.20)' : 'rgba(154, 142, 118, 0.20)');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -40,13 +40,13 @@ export function createTurfTexture(variant = 'light') {
       ctx.fill();
     }
     for (let i = 0; i < 1600; i++) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 252, 242, 0.22)' : 'rgba(150, 140, 118, 0.12)';
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(242, 236, 222, 0.16)' : 'rgba(130, 120, 98, 0.14)';
       ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2 + rand() * 3);
     }
-    ctx.strokeStyle = 'rgba(255, 252, 242, 0.60)';
+    ctx.strokeStyle = 'rgba(244, 238, 224, 0.36)';
     ctx.lineWidth = 14;
     ctx.strokeRect(7, 7, 498, 498);
-    ctx.strokeStyle = 'rgba(150, 138, 114, 0.34)';
+    ctx.strokeStyle = 'rgba(128, 116, 94, 0.36)';
     ctx.lineWidth = 6;
     ctx.strokeRect(18, 18, 476, 476);
   } else if (variant === 'slate' || variant === 'mono-dark') {

@@ -25,6 +25,7 @@ export class ChessBoard3D {
     this.lastMoveGroup = new THREE.Group();
 
     this.selectedRing = null;
+    this.hoverRing = null;
     this.moveIndicators = [];
     this.captureRings = [];
     this.checkRing = null;
@@ -54,15 +55,15 @@ export class ChessBoard3D {
 
     this.lightMat = new THREE.MeshStandardMaterial({
       map: this.tileTextures.ivory,
-      roughness: 0.78,
-      metalness: 0.04,
-      envMapIntensity: 0.45,
+      roughness: 0.86,
+      metalness: 0.02,
+      envMapIntensity: 0.24,
     });
     this.darkMat = new THREE.MeshStandardMaterial({
       map: this.tileTextures.slate,
-      roughness: 0.76,
-      metalness: 0.05,
-      envMapIntensity: 0.45,
+      roughness: 0.84,
+      metalness: 0.03,
+      envMapIntensity: 0.24,
     });
     const lightMat = this.lightMat;
     const darkMat = this.darkMat;
@@ -190,6 +191,32 @@ export class ChessBoard3D {
     this.selectedRing.position.y = 0.025;
     this.group.add(this.selectedRing);
 
+    // Crisp square tile-hover border so tile picking always feels razor accurate!
+    const hoverOuter = SQUARE_SIZE - 0.06;
+    const hoverInner = SQUARE_SIZE - 0.22;
+    const hoverShape = new THREE.Shape();
+    hoverShape.moveTo(-hoverOuter / 2, -hoverOuter / 2);
+    hoverShape.lineTo(hoverOuter / 2, -hoverOuter / 2);
+    hoverShape.lineTo(hoverOuter / 2, hoverOuter / 2);
+    hoverShape.lineTo(-hoverOuter / 2, hoverOuter / 2);
+    hoverShape.closePath();
+    const hoverHole = new THREE.Path();
+    hoverHole.moveTo(-hoverInner / 2, -hoverInner / 2);
+    hoverHole.lineTo(-hoverInner / 2, hoverInner / 2);
+    hoverHole.lineTo(hoverInner / 2, hoverInner / 2);
+    hoverHole.lineTo(hoverInner / 2, -hoverInner / 2);
+    hoverHole.closePath();
+    hoverShape.holes.push(hoverHole);
+    const hoverGeo = new THREE.ShapeGeometry(hoverShape);
+    hoverGeo.rotateX(-Math.PI / 2);
+    this.hoverRing = new THREE.Mesh(
+      hoverGeo,
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false })
+    );
+    this.hoverRing.visible = false;
+    this.hoverRing.position.y = 0.02;
+    this.group.add(this.hoverRing);
+
     // Check pulsing high-contrast ring (amber-orange in colorblind mode!)
     const chkGeo = new THREE.RingGeometry(0.55, 0.78, 32);
     chkGeo.rotateX(-Math.PI / 2);
@@ -315,6 +342,30 @@ export class ChessBoard3D {
       m.position.set(p.x, 0.012, p.z);
       this.lastMoveGroup.add(m);
     });
+  }
+
+  setHoverSquare(square, kind = 'normal') {
+    if (!this.hoverRing) return;
+    if (!square) {
+      this.hoverRing.visible = false;
+      return;
+    }
+    const pos = squareToWorldPos(square);
+    this.hoverRing.position.set(pos.x, 0.022, pos.z);
+    if (kind === 'capture') {
+      this.hoverRing.material.color.set(this.captureColor);
+      this.hoverRing.material.opacity = 0.92;
+    } else if (kind === 'legal') {
+      this.hoverRing.material.color.set(this.dotColor);
+      this.hoverRing.material.opacity = 0.85;
+    } else if (kind === 'piece') {
+      this.hoverRing.material.color.set('#fde047');
+      this.hoverRing.material.opacity = 0.85;
+    } else {
+      this.hoverRing.material.color.set('#e2e8f0');
+      this.hoverRing.material.opacity = 0.34;
+    }
+    this.hoverRing.visible = true;
   }
 
   setCheckSquare(square) {

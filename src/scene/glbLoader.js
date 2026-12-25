@@ -13,23 +13,23 @@ export const PALETTE_CONFIGS = {
       sat: 0.56,
       tint: '#dceeff',
       tintAmt: 0.50,
-      floor: 0.20,
-      add: 0.03,
-      bri: 1.18,
-      lift: 1.12,
+      floor: 0.16,
+      add: 0.01,
+      bri: 0.96,
+      lift: 1.05,
       rimCol: '#38bdf8',
-      rimStr: 0.50,
+      rimStr: 0.36,
       saddle: '#0284c7',
-      trim: '#fde047',
+      trim: '#eab308',
       velvet: '#0369a1',
       gem: '#38bdf8',
-      horseLight: '#ffffff',
-      horseMain: '#eef6ff',
-      horseHair: '#eab308',
-      horseMuzzle: '#dbeafe',
+      horseLight: '#e8eff7',
+      horseMain: '#d6e3f0',
+      horseHair: '#d9a422',
+      horseMuzzle: '#cbd5e1',
       horseHooves: '#475569',
       horseEye: '#0f172a',
-      badgeBg: '#ffffff',
+      badgeBg: '#f8fafc',
       badgeBorder: '#0284c7',
       badgeText: '#0c4a6e',
       magic: '#38bdf8',
@@ -40,10 +40,10 @@ export const PALETTE_CONFIGS = {
       tintAmt: 0.72,
       floor: 0.0,
       add: 0.0,
-      bri: 0.24,
-      lift: 1.18,
+      bri: 0.22,
+      lift: 1.16,
       rimCol: '#ff9f1c',
-      rimStr: 0.72,
+      rimStr: 0.58,
       eye: '#ff9f1c',
       saddle: '#ea580c',
       trim: '#fdba74',
@@ -65,14 +65,14 @@ export const PALETTE_CONFIGS = {
     label: 'Trắng – Đen (Tương phản cao)',
     w: {
       sat: 0.14,
-      tint: '#f8fafc',
+      tint: '#f1f5f9',
       tintAmt: 0.68,
-      floor: 0.28,
-      add: 0.06,
-      bri: 1.48,
-      lift: 1.16,
-      rimCol: '#ffffff',
-      rimStr: 0.50,
+      floor: 0.18,
+      add: 0.01,
+      bri: 1.05,
+      lift: 1.06,
+      rimCol: '#e2e8f0',
+      rimStr: 0.34,
       saddle: '#e2e8f0',
       trim: '#64748b',
       velvet: '#f1f5f9',
@@ -188,10 +188,10 @@ function makeFactionUniforms(cfg) {
 const TARGET_HEIGHT = {
   p: 1.50,
   r: 1.76,
-  n: 2.30,
+  n: 2.28,
   b: 1.74,
-  q: 1.78,
-  k: 2.02,
+  q: 1.98,
+  k: 2.08,
 };
 
 const KAYKIT_CHARS = [
@@ -402,9 +402,9 @@ function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction 
         mat.roughness = 0.14;
         if (eyeMatList) eyeMatList.push(mat);
       } else {
-        mat.roughness = faction === 'w' ? 0.50 : 0.56;
-        mat.metalness = faction === 'w' ? 0.12 : 0.18;
-        mat.envMapIntensity = faction === 'w' ? 0.62 : 0.42;
+        mat.roughness = faction === 'w' ? 0.58 : 0.62;
+        mat.metalness = faction === 'w' ? 0.10 : 0.16;
+        mat.envMapIntensity = faction === 'w' ? 0.38 : 0.28;
         injectRichStylizedShader(mat, sharedUniforms, `kk-${faction}-${nm.includes('head') ? 'h' : 'b'}`);
       }
       return mat;
@@ -578,6 +578,101 @@ function addBoneCrown(model, color, yOff = 1.04, scale = 1.0, paletteCfg = PALET
   g.position.set(0, yOff, 0);
   g.scale.setScalar(scale);
   head.add(g);
+}
+
+/** Sleek tall 5-point royal Queen Tiara (distinct ♕ silhouette, completely different from King's dome crown!). */
+function addQueenTiara(model, color, yOff = 0.96, scale = 1.0, paletteCfg = PALETTE_CONFIGS.colorblind, matRefs = null) {
+  const head = model.getObjectByName('head');
+  if (!head) return;
+  const g = new THREE.Group();
+  const isWhite = color === 'w';
+  const fCfg = paletteCfg[color];
+  const gold = new THREE.MeshStandardMaterial({
+    color: isWhite ? '#facc15' : fCfg.trim,
+    metalness: 0.85,
+    roughness: 0.2,
+    emissive: isWhite ? '#926000' : '#5e2300',
+    emissiveIntensity: 0.30,
+  });
+  const gemMat = new THREE.MeshStandardMaterial({
+    color: fCfg.gem,
+    emissive: fCfg.gem,
+    emissiveIntensity: 2.0,
+    roughness: 0.1,
+  });
+  if (matRefs) {
+    matRefs[color].gem.push(gemMat);
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.042, 8, 24), gold);
+  ring.rotation.x = Math.PI / 2;
+  g.add(ring);
+
+  // 5 flared tall star-points with glowing pearl/crystal orbs (classic Queen ♕!)
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const isFront = i === 0;
+    const spikeH = isFront ? 0.48 : i === 1 || i === 4 ? 0.38 : 0.30;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(isFront ? 0.085 : 0.068, spikeH, 6), gold);
+    spike.position.set(Math.sin(a) * 0.30, spikeH * 0.5, Math.cos(a) * 0.30);
+    spike.rotation.z = -Math.sin(a) * 0.28;
+    spike.rotation.x = Math.cos(a) * 0.28;
+    g.add(spike);
+
+    const orb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(isFront ? 0.092 : 0.064, 1),
+      isFront || i === 1 || i === 4 ? gemMat : gold
+    );
+    orb.position.set(Math.sin(a) * 0.37, spikeH + 0.04, Math.cos(a) * 0.37);
+    g.add(orb);
+  }
+
+  g.position.set(0, yOff, 0);
+  g.scale.setScalar(scale);
+  head.add(g);
+}
+
+/** Graceful floating Queen Royal Halo framing her shoulders so BOTH Queens stand out unmistakably across the board! */
+function addQueenRoyalHalo(facing, color, targetH, paletteCfg = PALETTE_CONFIGS.colorblind, matRefs = null) {
+  const fCfg = paletteCfg[color];
+  const haloWrap = new THREE.Group();
+  // In `facing` local space, -Z is forward, so +Z frames gracefully BEHIND her shoulders!
+  haloWrap.position.set(0, targetH * 0.58, 0.42);
+
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: fCfg.gem,
+    emissive: fCfg.gem,
+    emissiveIntensity: 1.35,
+    metalness: 0.72,
+    roughness: 0.2,
+    transparent: true,
+    opacity: 0.88,
+  });
+  const outerMat = new THREE.MeshStandardMaterial({
+    color: color === 'w' ? '#facc15' : fCfg.trim,
+    metalness: 0.85,
+    roughness: 0.22,
+    emissive: color === 'w' ? '#7a5200' : '#4a1b00',
+    emissiveIntensity: 0.32,
+  });
+  if (matRefs) {
+    matRefs[color].gem.push(ringMat);
+    matRefs[color].trim.push(outerMat);
+  }
+
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 8, 32), outerMat);
+  haloWrap.add(ring);
+  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.018, 6, 28), ringMat);
+  haloWrap.add(innerRing);
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(i % 2 === 0 ? 0.072 : 0.048, 0), i % 2 === 0 ? ringMat : outerMat);
+    star.position.set(Math.cos(a) * 0.50, Math.sin(a) * 0.50, 0);
+    haloWrap.add(star);
+  }
+
+  facing.add(haloWrap);
+  return haloWrap;
 }
 
 /** Attaches a smooth colorful KayKit Skeleton weapon/shield into its exact built-in socket! */
@@ -833,6 +928,7 @@ export class GlbPieceManager {
       mountKayKitSocketProp(model, slot, this.cache.get(opts.leftWeapon)?.scene, opts.leftOpts || {});
     }
     if (opts.crown) addBoneCrown(model, 'b', 1.15, 1.05, PALETTE_CONFIGS[this.palette], this.accentMats);
+    if (opts.queenTiara) addQueenTiara(model, 'b', 1.08, 1.08, PALETTE_CONFIGS[this.palette], this.accentMats);
 
     const { mixer, actions } = this.wireCharacterMixer(model, entry.clips, {
       idleNames: opts.idleNames || ['Idle_Combat', 'Idle'],
@@ -849,6 +945,7 @@ export class GlbPieceManager {
     const model = cloneSkinned(entry.scene);
     applyLoadout(model, loadoutKey);
     if (opts.crown) addBoneCrown(model, 'w', assetName === 'Knight' ? 1.06 : 0.90, assetName === 'Knight' ? 1.05 : 0.88, PALETTE_CONFIGS[this.palette], this.accentMats);
+    if (opts.queenTiara) addQueenTiara(model, 'w', 0.94, 1.10, PALETTE_CONFIGS[this.palette], this.accentMats);
 
     const { mixer, actions } = this.wireCharacterMixer(model, entry.clips, {
       idleNames: opts.idleNames || ['Idle'],
@@ -965,7 +1062,7 @@ export class GlbPieceManager {
         });
       } else if (type === 'q') {
         res = this.buildAdventurer('Rogue', 'Rogue', {
-          crown: false,
+          queenTiara: true,
           idleNames: ['Idle'],
           moveNames: ['Running_B', 'Walking_A'],
           attackNames: ['Dualwield_Melee_Attack_Slice', 'Dualwield_Melee_Attack_Chop'],
@@ -1011,8 +1108,9 @@ export class GlbPieceManager {
         });
       } else if (type === 'q') {
         res = this.buildSkeletonWarrior('Skeleton_Rogue', {
+          queenTiara: true,
           rightWeapon: 'Skeleton_Blade',
-          leftWeapon: 'Skeleton_Crossbow',
+          leftWeapon: 'Skeleton_Blade',
           idleNames: ['Idle_Combat', 'Idle'],
           moveNames: ['Running_B', 'Walking_A'],
           attackNames: ['Dualwield_Melee_Attack_Slice', '1H_Melee_Attack_Slice_Horizontal'],
@@ -1056,6 +1154,9 @@ export class GlbPieceManager {
 
     facing.add(model);
 
+    // Floating rotating royal halo framing BOTH Queens unmistakably!
+    const queenHalo = type === 'q' ? addQueenRoyalHalo(facing, color, targetH, PALETTE_CONFIGS[this.palette], this.accentMats) : null;
+
     // Optional high-contrast shape-coded badge sprite (● White/Blue vs ◆ Dark/Orange)
     const badgeMat = new THREE.SpriteMaterial({
       map: this.getBadgeTexture(type, color),
@@ -1077,6 +1178,7 @@ export class GlbPieceManager {
       facing,
       model,
       badge,
+      queenHalo,
       mixer,
       extraMixers,
       actions,

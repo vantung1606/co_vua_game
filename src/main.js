@@ -24,7 +24,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 0.90;
 root.appendChild(renderer.domElement);
 
 // Build real-time PBR outdoor sky/meadow IBL environment map harmonized with KayKit vibrant fantasy meadow!
@@ -54,11 +54,11 @@ envScene.add(envSun);
 scene.environment = pmrem.fromScene(envScene, 0.04).texture;
 pmrem.dispose();
 
-// Bright cheerful golden-hour kingdom lighting (warm sun + lush sky bounce + crisp cool rim!)
-const hemiLight = new THREE.HemisphereLight('#bae6fd', '#4e8a4a', 1.08);
+// Balanced cozy golden-afternoon lighting (rich colors, deep shadows, zero midday glare!)
+const hemiLight = new THREE.HemisphereLight('#9cc6e6', '#2c4b34', 0.60);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight('#fff6dc', 2.30);
+const sunLight = new THREE.DirectionalLight('#ffe5be', 1.56);
 sunLight.position.set(16, 22, 12);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
@@ -72,7 +72,7 @@ sunLight.shadow.camera.bottom = -shadowBound;
 sunLight.shadow.bias = -0.0007;
 scene.add(sunLight);
 
-const rimLight = new THREE.DirectionalLight('#93d5ff', 0.92);
+const rimLight = new THREE.DirectionalLight('#7cb8ed', 0.46);
 rimLight.position.set(-14, 12, -16);
 scene.add(rimLight);
 
@@ -600,23 +600,52 @@ async function executeMove(from, to, promotion = 'q') {
   }
 }
 
-// ---- Pointer Raycasting (Click vs Drag safe) ----
+// ---- Precision Tile-First Raycasting (Zero tall-piece misclicks + crisp hover frame!) ----
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let downPos = { x: 0, y: 0 };
 
-function findSquareFromHit(obj) {
-  let curr = obj;
-  while (curr) {
-    if (curr.userData && curr.userData.square) return curr.userData.square;
-    curr = curr.parent;
-  }
-  return null;
+function getTileSquareAtClient(clientX, clientY) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  // Raycast ONLY the 64 flat board tiles so tall models never hijack adjacent squares!
+  const hits = raycaster.intersectObjects(board3D.tileMeshes, false);
+  return hits.length > 0 ? hits[0].object.userData?.square || null : null;
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
   downPos = { x: e.clientX, y: e.clientY };
   sound.ensureContext();
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!gameStarted || busy || settingsOpen || rules.isGameOver() || timeoutWinner) {
+    board3D.setHoverSquare(null);
+    renderer.domElement.style.cursor = 'default';
+    return;
+  }
+  const sq = getTileSquareAtClient(e.clientX, e.clientY);
+  if (!sq) {
+    board3D.setHoverSquare(null);
+    renderer.domElement.style.cursor = 'grab';
+    return;
+  }
+  const legal = selectedSquare ? legalMoves.find((m) => m.to === sq) : null;
+  if (legal) {
+    board3D.setHoverSquare(sq, legal.captured ? 'capture' : 'legal');
+    renderer.domElement.style.cursor = 'pointer';
+  } else {
+    const piece = rules.getPieceAt(sq);
+    const canPick = piece && piece.color === rules.getTurn() && !(gameMode === 'ai' && rules.getTurn() === 'b');
+    board3D.setHoverSquare(sq, canPick ? 'piece' : 'normal');
+    renderer.domElement.style.cursor = canPick ? 'pointer' : 'grab';
+  }
+});
+
+renderer.domElement.addEventListener('pointerleave', () => {
+  board3D.setHoverSquare(null);
 });
 
 renderer.domElement.addEventListener('pointerup', (e) => {
@@ -625,19 +654,12 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
   if (dist > 6) return; // ignore camera drags
 
-  const rect = renderer.domElement.getBoundingClientRect();
-  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(pointer, camera);
-
-  const hits = raycaster.intersectObjects([...board3D.tileMeshes, ...piecesGroup.children], true);
-  if (hits.length === 0) return;
-
-  const clickedSq = findSquareFromHit(hits[0].object);
+  const clickedSq = getTileSquareAtClient(e.clientX, e.clientY);
   if (!clickedSq) return;
 
   // Check if clicking a legal destination square
   if (selectedSquare && legalMoves.some((m) => m.to === clickedSq)) {
+    board3D.setHoverSquare(null);
     if (rules.isPromotionMove(selectedSquare, clickedSq)) {
       pendingPromotion = { from: selectedSquare, to: clickedSq };
       document.getElementById('promo-modal').classList.remove('hidden');

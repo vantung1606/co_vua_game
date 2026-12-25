@@ -58,7 +58,14 @@ export function resetWarriorPose(piece) {
 }
 
 export function updateWarriorIdle(piece, time) {
-  if (piece.userData.animating || piece.userData.fallen) return;
+  if (piece.userData.fallen) return;
+  // Gently spin & float the royal Queen halo so BOTH Queens shimmer unmistakably!
+  if (piece.userData.queenHalo) {
+    const h = piece.userData.queenHalo;
+    h.rotation.z = time * 0.85 + piece.userData.phase;
+    h.position.y = (piece.userData.type === 'q' ? 1.16 : 1.0) + Math.sin(time * 2.2 + piece.userData.phase) * 0.05;
+  }
+  if (piece.userData.animating) return;
   const { rig, type, phase, isGlb, hasRiggedClips, facing } = piece.userData;
   if (isGlb) {
     if (hasRiggedClips) return;
@@ -130,19 +137,78 @@ export class CombatAnimator {
   }
 
   async walkTo(piece, startPos, endPos, durationMs = 520, hopHeight = 0) {
-    const { rig, heroRig, type, isGlb, hasRiggedClips, facing } = piece.userData;
+    const { rig, heroRig, type, isGlb, hasRiggedClips, facing, palette } = piece.userData;
     const isKnight = type === 'n';
+    const isQueen = type === 'q';
+    const isBishop = type === 'b';
+    const isRook = type === 'r';
+    const isKing = type === 'k';
+    const baseYaw = facing.rotation.y;
     let lastDust = 0;
 
-    if (isGlb && hasRiggedClips) this.glbManager?.playAction(piece, 'move', 0.16);
+    if (isGlb && hasRiggedClips) this.glbManager?.playAction(piece, 'move', 0.14);
     if (isKnight) this.sound.playHoofGallop();
-    else this.sound.playFootstep(type === 'r' || type === 'k');
+    else this.sound.playFootstep(isRook || isKing);
+
+    // Quick playful squash anticipation crouch before bouncing off!
+    await this.animateTween(70, (t) => {
+      const sq = Math.sin(t * Math.PI);
+      facing.scale.set(1 + sq * 0.11, 1 - sq * 0.13, 1 + sq * 0.11);
+    });
+    facing.scale.set(1, 1, 1);
 
     await this.animateTween(durationMs, (t) => {
       const e = easeInOutQuad(t);
       piece.position.x = THREE.MathUtils.lerp(startPos.x, endPos.x, e);
       piece.position.z = THREE.MathUtils.lerp(startPos.z, endPos.z, e);
-      piece.position.y = Math.sin(t * Math.PI) * hopHeight;
+
+      // Playful bouncy "nhí nhảnh" per-piece locomotion!
+      if (isGlb && hasRiggedClips) {
+        if (isKnight) {
+          // Joyful high gallop arc + cheeky buck tilt!
+          const hop = Math.sin(t * Math.PI);
+          piece.position.y = hop * Math.max(hopHeight, 0.72);
+          facing.rotation.x = Math.cos(t * Math.PI) * -0.22;
+          facing.rotation.z = Math.sin(t * Math.PI * 2) * 0.08;
+          const stretch = 1 + hop * 0.08;
+          facing.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+        } else if (isQueen) {
+          // Elegant playful pirouette twirl + crown sparkle trail!
+          const hop = Math.sin(t * Math.PI);
+          piece.position.y = hop * Math.max(hopHeight, 0.28);
+          facing.rotation.y = baseYaw + Math.sin(t * Math.PI) * Math.PI * 2;
+          facing.rotation.z = Math.sin(t * Math.PI * 3) * 0.09;
+          facing.scale.set(1 - hop * 0.05, 1 + hop * 0.09, 1 - hop * 0.05);
+        } else if (isBishop) {
+          // Floaty cheerful S-sway glide-hop!
+          const hop = Math.abs(Math.sin(t * Math.PI * 2));
+          piece.position.y = hop * 0.26 + Math.sin(t * Math.PI) * 0.14;
+          facing.rotation.z = Math.sin(t * Math.PI * 4) * 0.12;
+          facing.rotation.x = -0.10;
+        } else if (isRook) {
+          // Confident chunky stompy double-bounce march!
+          const bounce = Math.abs(Math.sin(t * Math.PI * 2.5));
+          piece.position.y = bounce * 0.22;
+          facing.rotation.z = Math.sin(t * Math.PI * 5) * 0.10;
+          const sq = 1 - Math.abs(Math.cos(t * Math.PI * 2.5)) * 0.06;
+          facing.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+        } else if (isKing) {
+          // Cheeky pompous royal strut with jaunty bob!
+          const bounce = Math.abs(Math.sin(t * Math.PI * 2));
+          piece.position.y = bounce * 0.20;
+          facing.rotation.z = Math.sin(t * Math.PI * 4) * 0.11;
+          facing.rotation.x = -0.07;
+        } else {
+          // Pawn: super cute skipping double-hop waddle!
+          const hop = Math.abs(Math.sin(t * Math.PI * 3));
+          piece.position.y = hop * 0.24;
+          facing.rotation.z = Math.sin(t * Math.PI * 6) * 0.15;
+          facing.rotation.x = -0.12;
+          facing.scale.set(1 - hop * 0.06, 1 + hop * 0.09, 1 - hop * 0.06);
+        }
+      } else {
+        piece.position.y = Math.sin(t * Math.PI) * hopHeight;
+      }
 
       if (heroRig) {
         const stride = Math.sin(t * Math.PI * 5);
@@ -180,17 +246,31 @@ export class CombatAnimator {
           rig.capePivot.rotation.x = 0.58 + Math.sin(t * 14) * 0.12;
         }
       }
-      if (t - lastDust > 0.28) {
+      if (t - lastDust > 0.22) {
         lastDust = t;
-        this.effects.spawnDust(piece.position, 4, 0.35);
+        if (isQueen || isBishop) {
+          this.effects.spawnSparks(piece.position.clone().add(new THREE.Vector3(0, 0.55, 0)), palette?.magic || '#38bdf8', 3);
+        } else {
+          this.effects.spawnDust(piece.position, 4, 0.35);
+        }
       }
     });
 
     if (isGlb && hasRiggedClips) this.glbManager?.playAction(piece, 'idle', 0.18);
+    facing.rotation.y = baseYaw;
     facing.position.y = 0;
     facing.rotation.x = 0;
     facing.rotation.z = 0;
     piece.position.y = 0;
+
+    // Bouncy springy landing settle + cute dust puff!
+    if (isRook || isKnight) this.effects.addShake(isRook ? 0.08 : 0.06);
+    this.effects.spawnDust(endPos, isRook ? 8 : 5, isRook ? 0.55 : 0.38);
+    await this.animateTween(130, (t) => {
+      const spring = Math.sin(t * Math.PI * 2) * (1 - t) * 0.12;
+      facing.scale.set(1 + spring, 1 - spring * 1.15, 1 + spring);
+    });
+    facing.scale.set(1, 1, 1);
   }
 
   async playMove(piece, fromPos, toPos) {
@@ -225,45 +305,131 @@ export class CombatAnimator {
         ? fromPos.clone()
         : toPos.clone().addScaledVector(dir, -(type === 'n' ? 1.55 : type === 'r' ? 1.25 : 1.1));
 
+    const isRangedSkill = dist >= 2.2 && (type === 'b' || type === 'q' || type === 'r' || type === 'n');
     const sidePerp = new THREE.Vector3(-dir.z, 0, dir.x);
-    const camTarget = type === 'b'
-      ? fromPos.clone().lerp(toPos, 0.5).add(new THREE.Vector3(0, 1.0, 0))
+    const camTarget = isRangedSkill
+      ? fromPos.clone().lerp(toPos, 0.52).add(new THREE.Vector3(0, 1.0, 0))
       : toPos.clone().add(new THREE.Vector3(0, 1.05, 0));
     const camPos = camTarget.clone()
-      .addScaledVector(sidePerp, type === 'b' ? 5.6 : 4.2)
-      .addScaledVector(dir, type === 'b' ? -1.2 : -2.2)
-      .add(new THREE.Vector3(0, type === 'b' ? 2.4 : 1.55, 0));
+      .addScaledVector(sidePerp, isRangedSkill ? Math.min(8.6, 5.2 + dist * 0.42) : 4.4)
+      .addScaledVector(dir, isRangedSkill ? -0.9 : -2.2)
+      .add(new THREE.Vector3(0, isRangedSkill ? 3.2 : 1.7, 0));
 
     if (this.speedMode === 'cinematic') {
       this.onCameraFocus?.(camPos, camTarget);
       this.onBattleBanner?.(`${attackerLabel} ⚔ ${defenderLabel}`);
     }
 
-    // GLB combat path (supports native AnimationMixer clips AND live skeleton bone duels on King/Queen/Bishop!)
+    // GLB combat path — unique signature skills & ranged kiếm khí for EVERY piece!
     if (attacker.userData.isGlb) {
       const aFacing = attacker.userData.facing;
-      const dFacing = defender.userData.facing;
       const heroRig = attacker.userData.heroRig;
       const hasRigged = attacker.userData.hasRiggedClips;
 
       if (hasRigged) {
-        if (type !== 'b') {
-          await this.walkTo(attacker, fromPos, stopPos, Math.max(240, Math.min(620, dist * 135)), type === 'n' ? 0.3 : 0.05);
-        }
-        this.glbManager?.playAction(attacker, 'attack', 0.1);
+        const impactPos = toPos.clone().add(new THREE.Vector3(0, 1.05, 0));
+
         if (type === 'b') {
+          // BISHOP — "Thánh Quang / Hỏa Ngục Phán Quyết": Rune sigil + beam + vertical sky pillar!
+          this.effects.spawnRuneSigil(toPos, pal.magic, 1.25, 0.95);
+          this.glbManager?.playAction(attacker, 'attack', 0.1);
           this.sound.playMagicCast();
-          await wait(Math.max(80, 320 * speed));
+          await wait(Math.max(80, 290 * speed));
           this.effects.spawnMagicBeam(fromPos, toPos, pal.magic);
+          this.effects.spawnJudgmentPillar(toPos, pal.magic, 7.5, 0.72, 0.56);
           this.sound.playMagicImpact();
+        } else if (type === 'q' && isRangedSkill) {
+          // QUEEN (Ranged) — "Thiên Vũ Tam Kiếm Khí": Spin flourish + 3 converging kiếm khí blades!
+          this.effects.spawnRuneSigil(fromPos, pal.magic, 1.15, 0.7);
+          this.glbManager?.playAction(attacker, 'attack', 0.1);
+          this.sound.playWeaponClash('q');
+          await this.animateTween(240, (t) => {
+            aFacing.rotation.y = atkYaw + t * Math.PI * 2;
+            attacker.position.y = Math.sin(t * Math.PI) * 0.45;
+          });
+          aFacing.rotation.y = atkYaw;
+          attacker.position.y = 0;
+          const waveDur = Math.max(0.24, Math.min(0.54, dist * 0.068));
+          this.effects.spawnQueenBladeVolley(fromPos, toPos, pal.magic, waveDur);
+          this.effects.spawnRuneSigil(toPos, pal.magic, 1.35, 0.75);
+          await wait(Math.max(90, (waveDur * 1000 + 80) * speed));
+          this.sound.playMagicImpact();
+        } else if (type === 'r' && isRangedSkill) {
+          // ROOK (Ranged) — "Trọng Trảm Địa Chấn": Massive ground-cleaving kiếm khí wave tearing dust!
+          this.glbManager?.playAction(attacker, 'attack', 0.1);
+          await wait(Math.max(70, 240 * speed));
+          const waveDur = Math.max(0.28, Math.min(0.58, dist * 0.072));
+          this.effects.spawnSwordWave(fromPos, toPos, pal.magic, { style: 'rook', duration: waveDur });
+          this.sound.playWeaponClash('r');
+          this.effects.addShake(0.22);
+          await wait(Math.max(90, (waveDur * 1000 + 70) * speed));
+          this.sound.playWeaponClash('r');
+        } else if (type === 'n' && isRangedSkill) {
+          // KNIGHT (Ranged L-Jump) — "Lôi Kỵ Phi Kiếm": Rear up + horned crescent cavalry wave!
+          this.sound.playHoofGallop();
+          this.glbManager?.playAction(attacker, 'attack', 0.1);
+          await this.animateTween(220, (t) => {
+            const rear = Math.sin(t * Math.PI);
+            aFacing.rotation.x = -rear * 0.30;
+            attacker.position.y = rear * 0.35;
+          });
+          aFacing.rotation.x = 0;
+          attacker.position.y = 0;
+          const waveDur = Math.max(0.26, Math.min(0.48, dist * 0.08));
+          this.effects.spawnSwordWave(fromPos, toPos, pal.magic, { style: 'horse', duration: waveDur, arcLift: 0.75 });
+          this.sound.playWeaponClash('n');
+          await wait(Math.max(90, (waveDur * 1000 + 70) * speed));
         } else {
-          await wait(Math.max(60, 300 * speed));
-          const impactPos = toPos.clone().add(new THREE.Vector3(0, 1.05, 0));
-          this.effects.spawnSlashArc(impactPos, atkYaw, pal.magic, type === 'r' ? 1.4 : 1.2);
-          this.effects.spawnSparks(impactPos, pal.magic, 30);
-          this.effects.spawnShockwave(toPos, pal.magic, type === 'r' ? 3.5 : 2.6);
-          if (type === 'r' || type === 'n') this.effects.spawnDust(toPos, 14, 0.7);
-          this.sound.playWeaponClash(type);
+          // Close-range melee signature skills!
+          if (type !== 'b') {
+            await this.walkTo(attacker, fromPos, stopPos, Math.max(220, Math.min(540, dist * 130)), type === 'n' ? 0.52 : 0.16);
+          }
+          this.glbManager?.playAction(attacker, 'attack', 0.1);
+          if (type === 'q') {
+            // Close Queen: 3-tier whirlwind rose slash!
+            await this.animateTween(240, (t) => {
+              aFacing.rotation.y = atkYaw + t * Math.PI * 2;
+              attacker.position.y = Math.sin(t * Math.PI) * 0.55;
+            });
+            aFacing.rotation.y = atkYaw;
+            attacker.position.y = 0;
+            this.effects.spawnCrossSlash(impactPos, atkYaw, pal.magic, 1.45);
+            this.effects.spawnSlashArc(impactPos.clone().add(new THREE.Vector3(0, 0.35, 0)), atkYaw + 1.1, '#ffffff', 1.25);
+            this.effects.spawnRuneSigil(toPos, pal.magic, 1.35, 0.72);
+            this.effects.spawnSparks(impactPos, pal.magic, 32);
+            this.effects.spawnShockwave(toPos, pal.magic, 3.3);
+            this.sound.playWeaponClash('q');
+          } else if (type === 'r') {
+            // Close Rook: colossal ground slam + double shockwave!
+            await wait(Math.max(60, 260 * speed));
+            this.effects.spawnSlashArc(impactPos, atkYaw, pal.magic, 1.5);
+            this.effects.spawnShockwave(toPos, pal.magic, 3.8);
+            this.effects.spawnShockwave(toPos, '#ffffff', 2.2);
+            this.effects.spawnDust(toPos, 16, 0.85);
+            this.effects.spawnSparks(impactPos, pal.magic, 28);
+            this.sound.playWeaponClash('r');
+          } else if (type === 'k') {
+            // King: Royal Sky-Drop Judgment pillar!
+            await wait(Math.max(60, 260 * speed));
+            this.effects.spawnJudgmentPillar(toPos, pal.magic, 8.8, 0.92, 0.65);
+            this.effects.spawnSlashArc(impactPos, atkYaw, '#fde047', 1.35);
+            this.sound.playWeaponClash('k');
+          } else if (type === 'p') {
+            // Pawn: Playful crisp double-X cross slash!
+            await wait(Math.max(60, 220 * speed));
+            this.effects.spawnCrossSlash(impactPos, atkYaw, pal.magic, 1.08);
+            this.effects.spawnSparks(impactPos, pal.magic, 24);
+            this.effects.spawnShockwave(toPos, pal.magic, 2.2);
+            this.sound.playWeaponClash('p');
+          } else {
+            // Close Knight impact thrust!
+            await wait(Math.max(60, 240 * speed));
+            this.effects.spawnSlashArc(impactPos, atkYaw, pal.magic, 1.3);
+            this.effects.spawnSparks(impactPos, pal.magic, 30);
+            this.effects.spawnShockwave(toPos, pal.magic, 2.8);
+            this.effects.spawnDust(toPos, 14, 0.72);
+            this.sound.playWeaponClash(type);
+          }
         }
       } else if (heroRig && type === 'b') {
         // BISHOP (Witch): real skeletal staff raise + arcane beam!
@@ -322,10 +488,10 @@ export class CombatAnimator {
         this.sound.playWeaponClash(type);
       }
 
-      this.effects.addShake(type === 'r' ? 0.38 : 0.28);
+      this.effects.addShake(type === 'r' || type === 'q' ? 0.34 : 0.24);
       await wait(Math.max(25, 85 * speed));
       await this.playDefenderDeath(defender, toPos, dir, pal.magic);
-      await this.walkTo(attacker, attacker.position.clone(), toPos, type === 'b' ? 420 : 250, type === 'b' ? 0.12 : 0.05);
+      await this.walkTo(attacker, attacker.position.clone(), toPos, isRangedSkill ? 440 : 240, type === 'n' ? 0.65 : isRangedSkill ? 0.22 : 0.12);
       if (hasRigged) this.glbManager?.playAction(attacker, 'idle', 0.2);
       resetWarriorPose(attacker);
       attacker.userData.animating = false;

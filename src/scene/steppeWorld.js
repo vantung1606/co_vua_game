@@ -114,9 +114,9 @@ function polishWorldProp(obj, castShadow = true) {
         mat.map.colorSpace = THREE.SRGBColorSpace;
         mat.map.anisotropy = 2;
       }
-      mat.roughness = 0.68;
-      mat.metalness = 0.06;
-      mat.envMapIntensity = 0.42;
+      mat.roughness = 0.76;
+      mat.metalness = 0.04;
+      mat.envMapIntensity = 0.24;
       return mat;
     };
     if (Array.isArray(c.material)) c.material = c.material.map(apply);
@@ -137,17 +137,17 @@ export function buildSteppeWorld(scene) {
   };
   scene.add(animatables.worldPropsGroup);
 
-  // --- Bright Joyful Golden-Hour Fantasy Sky Dome (Zelda / Clash Royale vibe!) ---
+  // --- Soft Cozy Golden-Afternoon Fantasy Sky Dome (calm, rich, zero glare!) ---
   const skyGeo = new THREE.SphereGeometry(265, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      topColor: { value: new THREE.Color('#2d74c7') },
-      midColor: { value: new THREE.Color('#7ec2f0') },
-      horizonColor: { value: new THREE.Color('#f7e2b5') },
+      topColor: { value: new THREE.Color('#275fa3') },
+      midColor: { value: new THREE.Color('#649bc7') },
+      horizonColor: { value: new THREE.Color('#e3cda4') },
       sunDir: { value: new THREE.Vector3(0.55, 0.25, -0.8).normalize() },
-      sunColor: { value: new THREE.Color('#fff5c0') },
+      sunColor: { value: new THREE.Color('#ffe7a8') },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -177,8 +177,8 @@ export function buildSteppeWorld(scene) {
     `,
   });
   scene.add(new THREE.Mesh(skyGeo, skyMat));
-  // Soft sunlit sky-mist aerial haze (clean & airy, never muddy brown!)
-  scene.fog = new THREE.FogExp2('#cfe6ea', 0.0068);
+  // Soft atmospheric horizon haze (balanced & airy, zero whiteout!)
+  scene.fog = new THREE.FogExp2('#bdd6d9', 0.0072);
 
   // --- Vast Lush Emerald Valley Terrain (optimized 84x84 mesh — 58% fewer tris, identical curves!) ---
   const terrainGeo = new THREE.PlaneGeometry(310, 310, 84, 84);
@@ -191,8 +191,10 @@ export function buildSteppeWorld(scene) {
 
   const terrainMat = new THREE.MeshStandardMaterial({
     map: createTurfTexture('steppe'),
-    roughness: 0.92,
+    color: '#d8e3d2',
+    roughness: 0.96,
     metalness: 0.0,
+    envMapIntensity: 0.16,
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
