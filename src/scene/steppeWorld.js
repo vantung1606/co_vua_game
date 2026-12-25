@@ -624,6 +624,86 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   scene.add(pollen);
   animatables.pollenPoints = pollen;
 
+  // --- Opposing Army Atmosphere: Cool Wind Petals (White side +Z) & Rising Amber Embers (Black side -Z) ---
+  const createArmyAtmosphere = (zSign, colorHex, count = 42) => {
+    const pos = new Float32Array(count * 3);
+    const seed = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 18;
+      pos[i * 3 + 1] = 0.2 + Math.random() * 4.5;
+      pos[i * 3 + 2] = zSign * (4.0 + Math.random() * 9.5);
+      seed[i] = Math.random() * 50.0;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+    const u = { uTime: { value: 0 }, uColor: { value: new THREE.Color(colorHex) } };
+    const pts = new THREE.Points(
+      geo,
+      new THREE.ShaderMaterial({
+        uniforms: u,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader: `
+          attribute float aSeed;
+          uniform float uTime;
+          varying float vAlpha;
+          void main() {
+            vec3 p = position;
+            float rise = 0.55 + fract(aSeed * 2.13) * 0.45;
+            p.y = 0.15 + mod(p.y + uTime * rise, 5.2);
+            p.x += sin(uTime * 0.9 + aSeed) * 0.65;
+            vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            gl_PointSize = clamp(28.0 / -mv.z, 2.5, 10.0);
+            vAlpha = sin(clamp((p.y - 0.15) / 5.2, 0.0, 1.0) * 3.14159) * 0.68;
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          varying float vAlpha;
+          void main() {
+            float d = length(gl_PointCoord - vec2(0.5));
+            gl_FragColor = vec4(uColor, smoothstep(0.5, 0.04, d) * vAlpha);
+          }
+        `,
+      })
+    );
+    scene.add(pts);
+    return { pts, u };
+  };
+  const whiteWisps = createArmyAtmosphere(1, '#7dd3fc', 38);
+  const blackEmbers = createArmyAtmosphere(-1, '#fb923c', 44);
+
+  // Subtle volumetric afternoon sunbeam shafts framing outer edges of courtyard (zero view obstruction!)
+  const rayMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uColor: { value: new THREE.Color('#ffe8b6') } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      void main(){
+        float across = sin(vUv.x * 3.14159);
+        float vertical = smoothstep(0.0, 0.45, vUv.y) * smoothstep(1.0, 0.2, vUv.y);
+        gl_FragColor = vec4(uColor, across * across * vertical * 0.065);
+      }
+    `,
+  });
+  [
+    [-12.5, 11.5, -3.5, 0.32],
+    [13.0, 12.0, 4.5, -0.28],
+  ].forEach(([rx, ry, rz, rzAng]) => {
+    const ray = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 28), rayMat);
+    ray.position.set(rx, ry, rz);
+    ray.rotation.set(0.18, 0.35, rzAng);
+    scene.add(ray);
+  });
+
   return {
     terrainHeight,
     setPalette(mode = 'colorblind') {
@@ -643,22 +723,30 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
       for (const fl of animatables.fireLights) {
         fl.light.color.set(fl.side === 'w' ? wOuter : bOuter);
       }
+      whiteWisps.u.uColor.value.set(mode === 'mono' ? '#e2e8f0' : '#7dd3fc');
+      blackEmbers.u.uColor.value.set(mode === 'classic' ? '#fb7185' : mode === 'mono' ? '#94a3b8' : '#fb923c');
     },
     setQuality(level) {
       if (level === 'smooth') {
         grassMesh.count = Math.floor(placed * 0.35);
         flowers.count = Math.floor(flIdx * 0.5);
         pollen.visible = false;
+        whiteWisps.pts.visible = false;
+        blackEmbers.pts.visible = false;
         for (const fl of animatables.fireLights) fl.light.visible = false;
       } else if (level === 'balanced') {
         grassMesh.count = Math.floor(placed * 0.78);
         flowers.count = flIdx;
         pollen.visible = true;
+        whiteWisps.pts.visible = true;
+        blackEmbers.pts.visible = true;
         for (const fl of animatables.fireLights) fl.light.visible = true;
       } else {
         grassMesh.count = placed;
         flowers.count = flIdx;
         pollen.visible = true;
+        whiteWisps.pts.visible = true;
+        blackEmbers.pts.visible = true;
         for (const fl of animatables.fireLights) fl.light.visible = true;
       }
     },
@@ -666,6 +754,8 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
       grassUniforms.uTime.value = time;
       bannerTimeUniform.value = time;
       pollenUniforms.uTime.value = time;
+      whiteWisps.u.uTime.value = time;
+      blackEmbers.u.uTime.value = time;
       for (const f of animatables.flames) {
         const s = 0.9 + Math.sin(time * 11 + f.phase) * 0.12 + Math.sin(time * 19 + f.phase) * 0.06;
         f.mesh.scale.set(1, s, 1);

@@ -1,6 +1,107 @@
 import * as THREE from 'three';
 import { createSoftParticleTexture } from './textures.js';
 
+/** Generates a high-velocity streaky anime/AAA sword-wave alpha texture (razor-white edge + sweeping wind fibers!). */
+function createSlashTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 256, 128);
+
+  // Base longitudinal & crosswise energy mask
+  for (let x = 0; x < 256; x++) {
+    const u = x / 255;
+    // Needle-sharp pointed taper at both ends of the crescent!
+    const tipFade = Math.pow(Math.sin(u * Math.PI), 0.78);
+    // Razor bright leading edge near top (y=0 in canvas -> v=1 in WebGL UV!)
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0.0, `rgba(255,255,255,0)`);
+    g.addColorStop(0.05, `rgba(255,255,255,${tipFade * 0.98})`);
+    g.addColorStop(0.16, `rgba(255,255,255,${tipFade * 0.88})`);
+    g.addColorStop(0.45, `rgba(255,255,255,${tipFade * 0.42})`);
+    g.addColorStop(0.78, `rgba(255,255,255,${tipFade * 0.12})`);
+    g.addColorStop(1.0, `rgba(255,255,255,0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(x, 0, 1, 128);
+  }
+
+  // Sweeping jagged wind/flame fiber streaks trailing backward
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = 'rgba(255,255,255,0.62)';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < 42; i++) {
+    const sx = (i / 42) * 256;
+    const u = sx / 256;
+    const tipFade = Math.pow(Math.sin(u * Math.PI), 0.85);
+    const len = (24 + ((i * 37) % 86)) * tipFade;
+    const w = 1.5 + (i % 4) * 1.1;
+    const sg = ctx.createLinearGradient(sx, 6, sx + (u - 0.5) * 18, 6 + len);
+    sg.addColorStop(0, `rgba(255,255,255,${0.95 * tipFade})`);
+    sg.addColorStop(0.35, `rgba(255,255,255,${0.55 * tipFade})`);
+    sg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = sg;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(sx, 4 + (i % 5) * 2);
+    ctx.quadraticCurveTo(sx + (u - 0.5) * 12, 6 + len * 0.55, sx + (u - 0.5) * 24, 6 + len);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/**
+ * Custom tapered razor-blade crescent ribbon (ZERO round Torus tubes!):
+ * - Leading cutting edge sits along +Z (apex centered at u=0.5, z = outerR)
+ * - Tail sweeps backward smoothly in XZ, tapering to razor needle points at u=0 & u=1!
+ */
+function createCrescentSlashGeometry(outerR = 1.25, tailDepth = 0.78, arcAngle = Math.PI * 0.82, segs = 28, camber = 0.08) {
+  const pos = [];
+  const uvs = [];
+  const idx = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const ang = (u - 0.5) * arcAngle;
+    const taper = Math.pow(Math.sin(u * Math.PI), 0.72);
+    const localDepth = tailDepth * (0.14 + 0.86 * taper);
+
+    const sa = Math.sin(ang);
+    const ca = Math.cos(ang);
+
+    // Outer razor cutting edge (v = 1)
+    const ox = sa * outerR;
+    const oz = ca * outerR;
+    const oy = Math.sin(u * Math.PI) * camber;
+
+    // Swept inner tail (v = 0)
+    const innerR = Math.max(0.08, outerR - localDepth);
+    const ix = sa * innerR;
+    const iz = ca * innerR;
+    const iy = -Math.sin(u * Math.PI) * camber * 0.5;
+
+    pos.push(ix, iy, iz, ox, oy, oz);
+    uvs.push(u, 0, u, 1);
+
+    if (i < segs) {
+      const a = i * 2;
+      idx.push(a, a + 1, a + 3, a, a + 3, a + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export class BattleEffects {
   constructor(scene) {
     this.scene = scene;
@@ -12,6 +113,7 @@ export class BattleEffects {
     this.pillars = [];
     this.sigils = [];
     this.softTex = createSoftParticleTexture();
+    this.slashTex = createSlashTexture();
     this.shakeIntensity = 0;
 
     // Shared pooled geometries (eliminates GC spikes when firing kiếm khí skills!)
@@ -128,20 +230,33 @@ export class BattleEffects {
     this.rings.push({ mesh: ring, life: 0, maxLife: 0.48, maxScale });
   }
 
-  spawnSlashArc(pos, yaw, color = '#fde047', radius = 1.15) {
-    const geo = new THREE.TorusGeometry(radius, 0.085, 8, 24, Math.PI * 1.15);
-    const mat = new THREE.MeshBasicMaterial({
+  spawnSlashArc(pos, yaw, color = '#fde047', radius = 1.25) {
+    const group = new THREE.Group();
+    const outerGeo = createCrescentSlashGeometry(radius, radius * 0.56, Math.PI * 0.92, 26, 0.08);
+    const outerMat = new THREE.MeshBasicMaterial({
+      map: this.slashTex,
       color,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const arc = new THREE.Mesh(geo, mat);
-    arc.position.set(pos.x, pos.y, pos.z);
-    arc.rotation.set(Math.PI * 0.36, yaw, 0);
-    this.scene.add(arc);
-    this.slashArcs.push({ mesh: arc, life: 0, maxLife: 0.28, spin: 8.5 });
+    const coreGeo = createCrescentSlashGeometry(radius * 1.01, radius * 0.22, Math.PI * 0.78, 22, 0.05);
+    const coreMat = new THREE.MeshBasicMaterial({
+      map: this.slashTex,
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    group.add(new THREE.Mesh(outerGeo, outerMat), new THREE.Mesh(coreGeo, coreMat));
+    group.position.set(pos.x, pos.y, pos.z);
+    group.rotation.set(0.26, yaw, -0.32);
+    this.scene.add(group);
+    this.slashArcs.push({ mesh: group, mats: [outerMat, coreMat], life: 0, maxLife: 0.28, spin: 5.5 });
   }
 
   spawnMagicBeam(from, to, color = '#fde047') {
@@ -185,22 +300,25 @@ export class BattleEffects {
     this.spawnShockwave(new THREE.Vector3(to.x, 0, to.z), color, 2.5);
   }
 
-  /** Fast crisp double-X slash arcs for Pawn combo strikes! */
-  spawnCrossSlash(pos, yaw, color = '#38bdf8', radius = 1.05) {
+  /** Fast crisp double-X razor slash ribbons for Pawn combo strikes! */
+  spawnCrossSlash(pos, yaw, color = '#38bdf8', radius = 1.18) {
     this.spawnSlashArc(pos, yaw, color, radius);
-    const geo = new THREE.TorusGeometry(radius * 0.95, 0.07, 8, 22, Math.PI * 1.05);
-    const mat = new THREE.MeshBasicMaterial({
+    const group = new THREE.Group();
+    const g1 = createCrescentSlashGeometry(radius * 0.96, radius * 0.48, Math.PI * 0.85, 22, 0.06);
+    const m1 = new THREE.MeshBasicMaterial({
+      map: this.slashTex,
       color: '#ffffff',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const arc = new THREE.Mesh(geo, mat);
-    arc.position.set(pos.x, pos.y + 0.05, pos.z);
-    arc.rotation.set(-Math.PI * 0.34, yaw + Math.PI * 0.18, Math.PI * 0.22);
-    this.scene.add(arc);
-    this.slashArcs.push({ mesh: arc, life: 0, maxLife: 0.26, spin: -9.5 });
+    group.add(new THREE.Mesh(g1, m1));
+    group.position.set(pos.x, pos.y + 0.08, pos.z);
+    group.rotation.set(-0.34, yaw + 0.22, 0.46);
+    this.scene.add(group);
+    this.slashArcs.push({ mesh: group, mats: [m1], life: 0, maxLife: 0.26, spin: -6.2 });
   }
 
   /** Glowing geometric ground rune sigil under the target (Bishop & Queen skills!). */
@@ -267,70 +385,61 @@ export class BattleEffects {
   }
 
   /**
-   * Custom 3D traveling kiếm khí (sword-wave projectile):
-   * - 'rook': huge roaring horizontal ground-cleaving blade wave kicking up dust
-   * - 'horse': sharp horned crescent lightning wave arcing overhead
-   * - 'queen': sleek spinning luminous crescent starlight blade
+   * Custom razor-sharp 3D traveling kiếm khí (tapered crescent blade ribbons + streaky wind texture!):
+   * - 'rook': wide roaring crossed-plane ground-cleaving blade wave kicking up dust
+   * - 'horse': soaring vertical crescent lightning slash with double angled wind fins
+   * - 'queen': sleek razor spinning starlight glaive ribbon
    */
   spawnSwordWave(from, to, color = '#38bdf8', { style = 'rook', duration = 0.42, curveSide = 0, arcLift = 0, delay = 0 } = {}) {
     const group = new THREE.Group();
+    let yBase = 0.78;
     let bladeGeo;
     let coreGeo;
-    let yBase = 0.78;
 
     if (style === 'rook') {
-      // Wide roaring horizontal ground-cleaver wave (apex centered on +Z forward!)
-      const arc = Math.PI * 0.92;
-      bladeGeo = new THREE.TorusGeometry(1.12, 0.14, 8, 22, arc);
-      bladeGeo.rotateZ((Math.PI - arc) * 0.5);
-      bladeGeo.rotateX(Math.PI / 2);
-      const cArc = Math.PI * 0.84;
-      coreGeo = new THREE.TorusGeometry(1.12, 0.055, 6, 18, cArc);
-      coreGeo.rotateZ((Math.PI - cArc) * 0.5);
-      coreGeo.rotateX(Math.PI / 2);
-      yBase = 0.52;
+      bladeGeo = createCrescentSlashGeometry(1.58, 1.05, Math.PI * 0.78, 28, 0.12);
+      coreGeo = createCrescentSlashGeometry(1.60, 0.34, Math.PI * 0.68, 22, 0.06);
+      yBase = 0.56;
     } else if (style === 'horse') {
-      // Tall sharp vertical crescent cavalry lance-wave (apex on +Z, wings vertical ±Y!)
-      const arc = Math.PI * 1.02;
-      bladeGeo = new THREE.TorusGeometry(0.95, 0.11, 8, 22, arc);
-      bladeGeo.rotateZ((Math.PI - arc) * 0.5);
-      bladeGeo.rotateX(Math.PI / 2);
+      bladeGeo = createCrescentSlashGeometry(1.38, 0.88, Math.PI * 0.86, 26, 0.10);
       bladeGeo.rotateZ(Math.PI / 2);
-      const cArc = Math.PI * 0.94;
-      coreGeo = new THREE.TorusGeometry(0.95, 0.045, 6, 18, cArc);
-      coreGeo.rotateZ((Math.PI - cArc) * 0.5);
-      coreGeo.rotateX(Math.PI / 2);
+      coreGeo = createCrescentSlashGeometry(1.40, 0.28, Math.PI * 0.74, 22, 0.05);
       coreGeo.rotateZ(Math.PI / 2);
       yBase = 1.05;
     } else {
-      // Sleek spinning Queen starlight kiếm khí (apex on +Z, spins around Z in flight!)
-      const arc = Math.PI * 1.12;
-      bladeGeo = new THREE.TorusGeometry(0.84, 0.075, 8, 20, arc);
-      bladeGeo.rotateZ((Math.PI - arc) * 0.5);
-      bladeGeo.rotateX(Math.PI / 2);
-      const cArc = Math.PI * 1.0;
-      coreGeo = new THREE.TorusGeometry(0.84, 0.032, 6, 16, cArc);
-      coreGeo.rotateZ((Math.PI - cArc) * 0.5);
-      coreGeo.rotateX(Math.PI / 2);
+      bladeGeo = createCrescentSlashGeometry(1.22, 0.76, Math.PI * 0.90, 26, 0.09);
+      coreGeo = createCrescentSlashGeometry(1.24, 0.26, Math.PI * 0.78, 20, 0.05);
       yBase = 1.12;
     }
 
     const bladeMat = new THREE.MeshBasicMaterial({
+      map: this.slashTex,
       color,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     const coreMat = new THREE.MeshBasicMaterial({
+      map: this.slashTex,
       color: '#ffffff',
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    group.add(new THREE.Mesh(bladeGeo, bladeMat), new THREE.Mesh(coreGeo, coreMat));
+
+    const mainBlade = new THREE.Mesh(bladeGeo, bladeMat);
+    const coreBlade = new THREE.Mesh(coreGeo, coreMat);
+    group.add(mainBlade, coreBlade);
+
+    // Crossed second blade plane (±18–26°) gives real 3D slash volume from top & side views!
+    const crossBlade = new THREE.Mesh(bladeGeo, bladeMat);
+    crossBlade.rotation.z = style === 'horse' ? 0.34 : 0.42;
+    crossBlade.scale.set(0.92, 0.92, 0.94);
+    group.add(crossBlade);
     group.visible = delay <= 0;
 
     const start = new THREE.Vector3(from.x, yBase, from.z);
@@ -405,21 +514,32 @@ export class BattleEffects {
       r.mesh.material.opacity = (1 - t) * 0.92;
     }
 
-    // Update blade slash arcs
+    // Update razor-sharp blade slash arcs (group-aware + proper dispose!)
     for (let i = this.slashArcs.length - 1; i >= 0; i--) {
       const s = this.slashArcs[i];
       s.life += dt;
       if (s.life >= s.maxLife) {
         this.scene.remove(s.mesh);
-        s.mesh.geometry.dispose();
-        s.mesh.material.dispose();
+        const disposed = new Set();
+        s.mesh.traverse((c) => {
+          if (c.isMesh) {
+            if (c.geometry && !disposed.has(c.geometry)) { disposed.add(c.geometry); c.geometry.dispose(); }
+            if (c.material && !disposed.has(c.material)) { disposed.add(c.material); c.material.dispose(); }
+          }
+        });
         this.slashArcs.splice(i, 1);
         continue;
       }
       const t = s.life / s.maxLife;
-      s.mesh.rotation.z += s.spin * dt;
-      s.mesh.scale.setScalar(0.85 + t * 0.45);
-      s.mesh.material.opacity = (1 - t) * 0.95;
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      s.mesh.rotation.y += s.spin * dt * 0.45;
+      s.mesh.scale.setScalar(0.82 + easeOut * 0.48);
+      const alpha = (1 - t * t) * 0.96;
+      if (s.mats) {
+        for (const m of s.mats) m.opacity = alpha;
+      } else if (s.mesh.material) {
+        s.mesh.material.opacity = alpha;
+      }
     }
 
     // Update magic beams (properly dispose geometries & materials!)
@@ -488,10 +608,11 @@ export class BattleEffects {
 
       if (t >= 1) {
         this.scene.remove(pr.group);
+        const disposed = new Set();
         pr.group.traverse((c) => {
           if (c.isMesh) {
-            c.geometry?.dispose();
-            c.material?.dispose();
+            if (c.geometry && !disposed.has(c.geometry)) { disposed.add(c.geometry); c.geometry.dispose(); }
+            if (c.material && !disposed.has(c.material)) { disposed.add(c.material); c.material.dispose(); }
           }
         });
         this.projectiles.splice(i, 1);

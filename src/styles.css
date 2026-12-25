@@ -51,6 +51,15 @@ body {
   z-index: 1;
 }
 
+/* Zero-cost studio edge vignette gently framing the lit battlefield */
+#canvas-root::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 48%, rgba(0, 0, 0, 0) 54%, rgba(8, 12, 18, 0.28) 100%);
+}
+
 .hidden {
   display: none !important;
 }

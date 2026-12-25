@@ -975,20 +975,32 @@ export class GlbPieceManager {
     facing.rotation.y = color === 'w' ? 0 : Math.PI;
     root.add(facing);
 
-    // Soft grounded contact shadow (NO round pedestals!)
+    // Dual-layer grounded AO contact shadow (tight dark core + soft outer halo — NO round pedestals!)
     const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(type === 'n' ? 1.24 : 1.02, type === 'n' ? 1.72 : 0.96),
+      new THREE.PlaneGeometry(type === 'n' ? 1.32 : 1.10, type === 'n' ? 1.82 : 1.06),
       new THREE.MeshBasicMaterial({
         map: SOFT_SHADOW_TEX,
-        color: '#0c1f10',
+        color: '#0a1622',
         transparent: true,
-        opacity: 0.44,
+        opacity: 0.42,
         depthWrite: false,
       })
     );
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.008;
-    facing.add(shadow);
+    const coreShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(type === 'n' ? 0.86 : 0.68, type === 'n' ? 1.24 : 0.64),
+      new THREE.MeshBasicMaterial({
+        map: SOFT_SHADOW_TEX,
+        color: '#060c14',
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      })
+    );
+    coreShadow.rotation.x = -Math.PI / 2;
+    coreShadow.position.y = 0.010;
+    facing.add(shadow, coreShadow);
 
     let model = null;
     let mixer = null;

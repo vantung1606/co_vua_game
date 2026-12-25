@@ -330,18 +330,62 @@ export class ChessBoard3D {
 
   setLastMove(from, to) {
     while (this.lastMoveGroup.children.length > 0) {
-      this.lastMoveGroup.remove(this.lastMoveGroup.children[0]);
+      const c = this.lastMoveGroup.children[0];
+      c.traverse?.((m) => {
+        if (m.isMesh) {
+          m.geometry?.dispose();
+          m.material?.dispose();
+        }
+      });
+      this.lastMoveGroup.remove(c);
     }
     if (!from || !to) return;
+    const accent = this.palette === 'mono' ? '#f8fafc' : '#f59e0b';
     const planeGeo = new THREE.PlaneGeometry(SQUARE_SIZE - 0.1, SQUARE_SIZE - 0.1);
     planeGeo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.24, depthWrite: false });
-    [from, to].forEach((sq) => {
-      const p = squareToWorldPos(sq);
+    const mat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.22, depthWrite: false });
+    const pFrom = squareToWorldPos(from);
+    const pTo = squareToWorldPos(to);
+    [pFrom, pTo].forEach((p) => {
       const m = new THREE.Mesh(planeGeo, mat);
       m.position.set(p.x, 0.012, p.z);
       this.lastMoveGroup.add(m);
     });
+
+    // Sleek glowing directional arrow showing last move from -> to (instant board readability!)
+    const dx = pTo.x - pFrom.x;
+    const dz = pTo.z - pFrom.z;
+    const len = Math.hypot(dx, dz);
+    if (len > 0.4) {
+      const arrowMat = new THREE.MeshBasicMaterial({
+        color: this.palette === 'mono' ? '#ffffff' : '#fde047',
+        transparent: true,
+        opacity: 0.56,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const headLen = 0.48;
+      const shaftLen = Math.max(0.1, len - headLen - 0.35);
+      const shaft = new THREE.Mesh(new THREE.PlaneGeometry(0.18, shaftLen), arrowMat);
+      shaft.rotation.x = -Math.PI / 2;
+      shaft.position.set(0, 0.036, -shaftLen / 2 - 0.16);
+
+      const headShape = new THREE.Shape();
+      headShape.moveTo(0, headLen * 0.55);
+      headShape.lineTo(-0.30, -headLen * 0.45);
+      headShape.lineTo(0, -headLen * 0.18);
+      headShape.lineTo(0.30, -headLen * 0.45);
+      headShape.closePath();
+      const head = new THREE.Mesh(new THREE.ShapeGeometry(headShape), arrowMat);
+      head.rotation.x = -Math.PI / 2;
+      head.position.set(0, 0.037, -shaftLen - headLen * 0.42 - 0.16);
+
+      const arrow = new THREE.Group();
+      arrow.position.set(pFrom.x, 0, pFrom.z);
+      arrow.rotation.y = Math.atan2(-dx, -dz);
+      arrow.add(shaft, head);
+      this.lastMoveGroup.add(arrow);
+    }
   }
 
   setHoverSquare(square, kind = 'normal') {
