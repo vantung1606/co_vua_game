@@ -2,7 +2,7 @@
 <html lang="vi">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Cờ Vua Thảo Nguyên 3D — Đại Chiến Người Thật</title>
   </head>
   <body>
@@ -18,8 +18,9 @@
         <div class="mode-group">
           <div class="mode-label">Chế độ chơi</div>
           <div class="pill-row">
-            <button class="pill active" data-mode="ai">Đấu với AI</button>
-            <button class="pill" data-mode="pvp">2 Người chơi</button>
+            <button class="pill active" data-mode="ai">Đấu AI</button>
+            <button class="pill" data-mode="pvp">2 Người</button>
+            <button class="pill" data-mode="online">🌐 Online</button>
           </div>
         </div>
 
@@ -98,6 +99,12 @@
         </div>
       </div>
 
+      <!-- Online Room Badge (visible only in online matches) -->
+      <div id="online-badge" class="online-badge hidden">
+        <span id="online-room-label">PHÒNG: ------</span>
+        <button id="btn-copy-room" class="mini-pill" title="Sao chép mã & link mời">📋 Mời bạn</button>
+      </div>
+
       <!-- Battle Clash Banner -->
       <div id="battle-banner" class="battle-banner hidden"></div>
 
@@ -110,16 +117,132 @@
         <div class="move-list" id="move-list"></div>
       </aside>
 
-      <!-- Bottom Single-Row Control Dock -->
+      <!-- Desktop Single-Row Control Dock -->
       <div class="control-dock">
         <button id="btn-hint" class="dock-btn" title="Gợi ý nước đi hay">💡 <span>Gợi ý</span></button>
         <button id="btn-undo" class="dock-btn" title="Hoàn tác nước đi">↩ <span>Đi lại</span></button>
-        <button id="btn-cam-toggle" class="dock-btn" title="Đổi góc nhìn Chiến thuật / Trên cao">🎥 <span>Trên cao</span></button>
+        <button id="btn-cam-toggle" class="dock-btn" title="Đổi góc nhìn">🗺 <span>Trên cao</span></button>
         <button id="btn-flip" class="dock-btn" title="Đảo góc bàn cờ">🔄 <span>Xoay bàn</span></button>
         <button id="btn-settings" class="dock-btn" title="Mở cài đặt trò chơi">⚙ <span>Cài đặt</span></button>
-        <button id="btn-restart" class="dock-btn danger" title="Bắt đầu ván mới">⟳ <span>Ván mới</span></button>
+        <button id="btn-resign" class="dock-btn danger hidden" title="Đầu hàng ván Online">🏳 <span>Đầu hàng</span></button>
+        <button id="btn-restart" class="dock-btn danger" title="Bắt đầu ván mới / Sảnh">⟳ <span>Ván mới</span></button>
+      </div>
+
+      <!-- Mobile Hamburger Button (shown on phones & tablets <= 768px) -->
+      <button id="btn-hamburger" class="hamburger-btn" aria-label="Mở menu" title="Menu">☰</button>
+
+      <!-- Mobile Slide-up Drawer Menu -->
+      <div id="mobile-drawer-backdrop" class="drawer-backdrop hidden"></div>
+      <nav id="mobile-drawer" class="mobile-drawer hidden" aria-label="Menu trò chơi">
+        <div class="drawer-head">
+          <strong>☰ Menu Trò Chơi</strong>
+          <button id="btn-drawer-close" class="icon-btn" title="Đóng menu">✕</button>
+        </div>
+        <div class="drawer-grid">
+          <button id="m-btn-hint" class="drawer-item">💡 Gợi ý</button>
+          <button id="m-btn-undo" class="drawer-item">↩ Đi lại</button>
+          <button id="m-btn-cam" class="drawer-item">🗺 Đổi góc nhìn</button>
+          <button id="m-btn-flip" class="drawer-item">🔄 Xoay bàn</button>
+          <button id="m-btn-settings" class="drawer-item">⚙ Cài đặt</button>
+          <button id="m-btn-history" class="drawer-item">📜 Biên bản</button>
+          <button id="m-btn-online" class="drawer-item">🌐 Sảnh Online</button>
+          <button id="m-btn-resign" class="drawer-item danger hidden">🏳 Đầu hàng</button>
+          <button id="m-btn-restart" class="drawer-item danger">⟳ Ván mới</button>
+          <button id="m-btn-menu" class="drawer-item">🏠 Về màn chính</button>
+        </div>
+      </nav>
+    </div>
+
+    <!-- Online Lobby Modal (Create Room, Join by Code, Random Match, Public Rooms, History & Leaderboard) -->
+    <div id="online-modal" class="modal hidden">
+      <div class="modal-card online-card">
+        <div class="settings-head">
+          <h3>🌐 Sảnh Cờ Vua Online</h3>
+          <button id="btn-online-close" class="icon-btn" title="Đóng">✕</button>
+        </div>
+
+        <div class="online-tabs">
+          <button class="tab-btn active" data-otab="play">Chơi ngay</button>
+          <button class="tab-btn" data-otab="rooms">Phòng chờ</button>
+          <button class="tab-btn" data-otab="history">Lịch sử</button>
+          <button class="tab-btn" data-otab="rank">Xếp hạng</button>
+        </div>
+
+        <div id="otab-play" class="otab-panel">
+          <label class="online-field">
+            Tên hiển thị của bạn
+            <input id="input-player-name" type="text" maxlength="28" placeholder="Ví dụ: Kỳ Thủ Thảo Nguyên" />
+          </label>
+          <div class="online-field">
+            <span>Thời gian thi đấu</span>
+            <div class="pill-row wrap-row">
+              <button class="pill" data-otime="0">∞</button>
+              <button class="pill" data-otime="180">3p</button>
+              <button class="pill" data-otime="300">5p</button>
+              <button class="pill active" data-otime="600">10p</button>
+              <button class="pill" data-otime="900">15p</button>
+            </div>
+          </div>
+          <div class="online-field">
+            <span>Loại phòng khi tạo</span>
+            <div class="pill-row">
+              <button class="pill active" data-ovis="private">🔒 Riêng tư (Mã)</button>
+              <button class="pill" data-ovis="public">🌍 Công khai</button>
+            </div>
+          </div>
+          <div class="online-actions">
+            <button id="btn-create-room" class="btn-primary">➕ Tạo Phòng Mới</button>
+            <button id="btn-random-match" class="btn-secondary">🎲 Ghép Ngẫu Nhiên</button>
+          </div>
+          <div class="join-code-row">
+            <input id="input-room-code" type="text" maxlength="6" placeholder="Mã phòng (6 ký tự)" />
+            <button id="btn-join-code" class="dock-btn active">Vào phòng</button>
+          </div>
+          <div class="setting-hint" id="online-status-msg">Chơi thời gian thực · Tự lưu phòng, nước đi & kết quả vào CSDL.</div>
+        </div>
+
+        <div id="otab-rooms" class="otab-panel hidden">
+          <div class="list-head">
+            <span>Phòng công khai đang chờ</span>
+            <button id="btn-refresh-rooms" class="mini-pill">↻ Làm mới</button>
+          </div>
+          <div id="public-rooms-list" class="online-list"></div>
+        </div>
+
+        <div id="otab-history" class="otab-panel hidden">
+          <div class="list-head">
+            <span>Lịch sử đấu gần đây</span>
+            <button id="btn-refresh-history" class="mini-pill">↻ Làm mới</button>
+          </div>
+          <div id="match-history-list" class="online-list"></div>
+        </div>
+
+        <div id="otab-rank" class="otab-panel hidden">
+          <div class="list-head">
+            <span>Bảng xếp hạng kỳ thủ</span>
+            <button id="btn-refresh-rank" class="mini-pill">↻ Làm mới</button>
+          </div>
+          <div id="leaderboard-list" class="online-list"></div>
+        </div>
       </div>
     </div>
+
+    <!-- Waiting Room / Matchmaking Modal -->
+    <div id="waiting-modal" class="modal hidden">
+      <div class="modal-card">
+        <div class="crest small">🌐</div>
+        <h3 id="waiting-title">Đang chờ đối thủ...</h3>
+        <p id="waiting-sub">Gửi mã phòng hoặc đường link bên dưới cho bạn bè để cùng vào trận:</p>
+        <div id="waiting-code-box" class="room-code-box hidden">
+          <strong id="waiting-room-code">------</strong>
+          <button id="btn-waiting-copy" class="dock-btn active">📋 Sao chép link mời</button>
+        </div>
+        <button id="btn-waiting-cancel" class="dock-btn danger" style="margin-top:12px;width:100%;justify-content:center">Hủy / Quay lại</button>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
 
     <!-- Settings Modal -->
     <div id="settings-modal" class="modal hidden">

@@ -1,11 +1,11 @@
 node_modules/
 dist/
+data/
 .DS_Store
 Thumbs.db
 *.log
 .env
 .env.*
-!.env.example
 
 # Local AI concept references & offline helper scripts (not needed in web app)
 public/models/references/

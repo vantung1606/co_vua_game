@@ -94,13 +94,14 @@ export function updateWarriorIdle(piece, time) {
 }
 
 export class CombatAnimator {
-  constructor({ effects, sound, glbManager, onCameraFocus, onCameraRelease, onBattleBanner }) {
+  constructor({ effects, sound, glbManager, onCameraFocus, onCameraRelease, onBattleBanner, onBattleMood }) {
     this.effects = effects;
     this.sound = sound;
     this.glbManager = glbManager;
     this.onCameraFocus = onCameraFocus;
     this.onCameraRelease = onCameraRelease;
     this.onBattleBanner = onBattleBanner;
+    this.onBattleMood = onBattleMood;
     this.speedMode = 'cinematic'; // 'cinematic' | 'fast' | 'instant'
     this.activeTweens = [];
     this.activeTimers = [];
@@ -327,18 +328,11 @@ export class CombatAnimator {
         ? fromPos.clone()
         : toPos.clone().addScaledVector(dir, -(type === 'n' ? 1.55 : type === 'r' ? 1.25 : 1.1));
 
+    // Keep the FULL panoramic board clearly visible during battles (no blocking close-up zoom!)
+    // Use dramatic lighting dip (`onBattleMood`) so glowing kiếm khí & magic pillars POP across the arena!
     const isRangedSkill = dist >= 2.2 && (type === 'b' || type === 'q' || type === 'r' || type === 'n');
-    const sidePerp = new THREE.Vector3(-dir.z, 0, dir.x);
-    const camTarget = isRangedSkill
-      ? fromPos.clone().lerp(toPos, 0.52).add(new THREE.Vector3(0, 1.0, 0))
-      : toPos.clone().add(new THREE.Vector3(0, 1.05, 0));
-    const camPos = camTarget.clone()
-      .addScaledVector(sidePerp, isRangedSkill ? Math.min(8.6, 5.2 + dist * 0.42) : 4.4)
-      .addScaledVector(dir, isRangedSkill ? -0.9 : -2.2)
-      .add(new THREE.Vector3(0, isRangedSkill ? 3.2 : 1.7, 0));
-
+    this.onBattleMood?.(true);
     if (this.speedMode === 'cinematic') {
-      this.onCameraFocus?.(camPos, camTarget);
       this.onBattleBanner?.(`${attackerLabel} ⚔ ${defenderLabel}`);
     }
 
@@ -517,10 +511,10 @@ export class CombatAnimator {
       if (hasRigged) this.glbManager?.playAction(attacker, 'idle', 0.2);
       resetWarriorPose(attacker);
       attacker.userData.animating = false;
+      this.onBattleMood?.(false);
       if (this.speedMode === 'cinematic') {
         await this.waitMs(140 * speed);
         this.onBattleBanner?.(null);
-        this.onCameraRelease?.();
       }
       return;
     }
@@ -684,11 +678,11 @@ export class CombatAnimator {
 
     resetWarriorPose(attacker);
     attacker.userData.animating = false;
+    this.onBattleMood?.(false);
 
     if (this.speedMode === 'cinematic') {
       await this.waitMs(140 * speed);
       this.onBattleBanner?.(null);
-      this.onCameraRelease?.();
     }
   }
 

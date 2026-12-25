@@ -3,19 +3,21 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Cờ Vua Thảo Nguyên 3D - Chiến Trường Người Thật",
+  "description": "Cờ Vua Thảo Nguyên 3D - Chiến Trường Người Thật & Chơi Online",
   "scripts": {
     "dev": "vite --port 5175 --host",
+    "server": "node server/index.js",
     "build": "vite build",
     "preview": "vite preview --port 4175",
-    "start": "vite preview --host 0.0.0.0 --port 4175"
+    "start": "node server/index.js"
   },
   "dependencies": {
     "chess.js": "^1.0.0-beta.8",
-    "three": "^0.170.0"
+    "pg": "^8.13.1",
+    "three": "^0.170.0",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "vite": "^6.0.0"
   }
 }
-
