@@ -218,13 +218,34 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   const tint = new THREE.Color();
   let placed = 0;
 
-  // Lush soft rim fringe hugging the stone courtyard border (wider lush tufts = same full look with 3x fewer tris!)
-  for (let i = 0; i < 1100 && placed < CLUMP_COUNT; i++) {
+  // Keep grass & wildflowers cleanly off stone roads, courtyard apron, and meadow ponds!
+  const PONDS = [
+    { x: -19.6, z: -2.2, rx: 4.4, rz: 3.1, rotY: 0.25 },
+    { x:  19.8, z:  3.4, rx: 4.6, rz: 3.2, rotY: -0.35 },
+  ];
+  const isBlockedFoliage = (x, z) => {
+    if (Math.abs(x) < BOARD_HALF + 2.35 && Math.abs(z) < BOARD_HALF + 2.35) return true;
+    if (Math.abs(x) < 2.65 && Math.abs(z) < 21.5) return true;
+    for (const p of PONDS) {
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const c = Math.cos(-p.rotY);
+      const s = Math.sin(-p.rotY);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      if ((lx * lx) / (p.rx * p.rx * 1.32) + (lz * lz) / (p.rz * p.rz * 1.32) < 1.0) return true;
+    }
+    return false;
+  };
+
+  // Lush soft rim fringe hugging right outside the stone courtyard apron & roads
+  for (let i = 0; i < 1400 && placed < CLUMP_COUNT; i++) {
     const side = i % 4;
-    const along = (Math.random() - 0.5) * (BOARD_HALF * 2 + 4.4);
-    const out = BOARD_HALF + 1.24 + Math.random() * 2.5;
+    const along = (Math.random() - 0.5) * (BOARD_HALF * 2 + 6.4);
+    const out = BOARD_HALF + 2.45 + Math.random() * 2.5;
     const x = side === 0 ? out : side === 1 ? -out : along;
     const z = side === 2 ? out : side === 3 ? -out : along;
+    if (isBlockedFoliage(x, z)) continue;
     const y = terrainHeight(x, z);
     const sc = 0.88 + Math.random() * 0.62;
     dummy.position.set(x, y - 0.02, z);
@@ -243,10 +264,10 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   while (placed < CLUMP_COUNT && attempts < CLUMP_COUNT * 4) {
     attempts++;
     const angle = Math.random() * Math.PI * 2;
-    const radius = BOARD_HALF + 2.2 + Math.pow(Math.random(), 0.78) * 32;
+    const radius = BOARD_HALF + 2.5 + Math.pow(Math.random(), 0.78) * 32;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
-    if (Math.abs(x) < BOARD_HALF + 1.4 && Math.abs(z) < BOARD_HALF + 1.4) continue;
+    if (isBlockedFoliage(x, z)) continue;
     const y = terrainHeight(x, z);
     const sc = 0.92 + Math.random() * 0.78;
     dummy.position.set(x, y - 0.03, z);
@@ -276,7 +297,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     const rad = BOARD_HALF + 1.5 + Math.random() * 24;
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
-    if (Math.abs(x) < BOARD_HALF + 1.3 && Math.abs(z) < BOARD_HALF + 1.3) continue;
+    if (isBlockedFoliage(x, z)) continue;
     const y = terrainHeight(x, z);
     const s = 0.75 + Math.random() * 0.9;
     dummy.position.set(x, y + 0.16 + Math.random() * 0.12, z);
@@ -369,16 +390,176 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   void placeProp('flag_red',  8.8, -10.6, 5.2, Math.PI * 0.5);
 
   // Low Decorative Stone Courtyard Fences cleanly framing left & right OUTSIDE the board (centerXZ fixes KayKit hex-edge offset X=-1.0!)
+  // Uses the royal stone gate arch at the centerline for a true tournament arena feel!
   [-8.05, 8.05].forEach((fx) => {
-    [-4.8, -1.6, 1.6, 4.8].forEach((fz) => {
+    void placeProp('fence_stone_straight_gate', fx, 0, 2.75, 0, 0.04, true);
+    [-5.0, -2.6, 2.6, 5.0].forEach((fz) => {
       void placeProp('fence_stone_straight', fx, fz, 2.75, 0, 0.04, true);
     });
   });
 
-  // Scenic Stylized Lush Pine/Tree Clusters encircling the valley
+  // Flanking kingdom outpost towers framing the grand 360° skyline
+  void placeProp('building_tower_B_blue', -20.5, 22.0, 3.0, 0.7);
+  void placeProp('building_tower_B_blue',  20.5, 22.0, 3.0, -0.7);
+  void placeProp('building_tower_A_red',  -20.5, -22.0, 3.0, 2.4);
+  void placeProp('building_tower_A_red',   20.5, -22.0, 3.0, -2.4);
+
+  // --- Royal Courtyard Apron & Ceremonial Cobblestone Roads leading to both Castles (harmonizes with birch-walnut board!) ---
+  const createFlagstoneTexture = () => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#bfb193';
+    ctx.fillRect(0, 0, 256, 256);
+    const stones = [
+      [4, 4, 118, 76], [130, 4, 122, 76],
+      [4, 88, 78, 76], [90, 88, 162, 76],
+      [4, 172, 136, 78], [148, 172, 104, 78],
+    ];
+    stones.forEach(([x, y, w, h], idx) => {
+      ctx.fillStyle = idx % 2 === 0 ? '#d8ccb2' : '#cfc2a6';
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 248, 232, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    });
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(2, 5);
+    return t;
+  };
+  const roadTex = createFlagstoneTexture();
+  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.16 });
+  // North & South ceremonial castle causeways
+  [1, -1].forEach((zSign) => {
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 13.5), roadMat);
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(0, -0.068, zSign * 14.3);
+    road.receiveShadow = true;
+    scene.add(road);
+  });
+  // Subtle warm gravel/stone walkway ring framing the chessboard base
+  const apronGeo = new THREE.BoxGeometry(BOARD_HALF * 2 + 4.4, 0.05, BOARD_HALF * 2 + 4.4);
+  const apron = new THREE.Mesh(
+    apronGeo,
+    new THREE.MeshStandardMaterial({ color: '#b4a588', roughness: 0.92, metalness: 0.02, envMapIntensity: 0.15 })
+  );
+  apron.position.y = -0.095;
+  apron.receiveShadow = true;
+  scene.add(apron);
+
+  // --- Stepping Stone Walkways leading out from both Gate Arches toward the Meadow Ponds (1 InstancedMesh!) ---
+  const stepGeo = new THREE.CylinderGeometry(0.48, 0.56, 0.08, 7);
+  const stepMat = new THREE.MeshLambertMaterial({ color: '#d4c8ae' });
+  const stepCoords = [];
+  [-1, 1].forEach((xSign) => {
+    for (let i = 0; i < 4; i++) {
+      stepCoords.push([xSign * (9.55 + i * 1.45), (i % 2 === 0 ? 0.25 : -0.25) + (xSign < 0 ? -i * 0.28 : i * 0.35)]);
+    }
+  });
+  const stepInst = new THREE.InstancedMesh(stepGeo, stepMat, stepCoords.length);
+  stepCoords.forEach(([sx, sz], i) => {
+    dummy.position.set(sx, terrainHeight(sx, sz) + 0.01, sz);
+    dummy.rotation.set(0, i * 1.1, 0);
+    dummy.scale.set(1.0 + (i % 3) * 0.14, 1, 0.8 + (i % 2) * 0.24);
+    dummy.updateMatrix();
+    stepInst.setMatrixAt(i, dummy.matrix);
+  });
+  stepInst.instanceMatrix.needsUpdate = true;
+  stepInst.receiveShadow = true;
+  scene.add(stepInst);
+
+  // --- 38 Lush Stylized Hedges & Meadow Bushes (1 single InstancedMesh draw call!) ---
+  const bushGeo = new THREE.DodecahedronGeometry(0.58, 1);
+  const bushMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  const bushSpots = [
+    [-9.2, -7.2, 1.05], [-9.6, -5.8, 0.78], [9.2, -7.2, 1.10], [9.6, -5.6, 0.75],
+    [-9.2,  7.2, 1.05], [-9.6,  5.8, 0.78], [9.2,  7.2, 1.10], [9.6,  5.6, 0.75],
+    [-9.1,  1.9, 0.72], [-9.1, -1.9, 0.74], [9.1,  1.9, 0.70], [9.1, -1.9, 0.72],
+    [-14.5, 5.2, 1.25], [-15.2, 6.2, 0.90], [14.5, -5.2, 1.20], [15.2, -6.2, 0.85],
+    [-14.8, -6.0, 1.15], [14.8, 6.0, 1.15],
+    [-5.6, 15.8, 0.95], [5.6, 15.8, 0.95], [-5.6, -15.8, 0.95], [5.6, -15.8, 0.95],
+    [-14.2, -2.4, 1.05], [-15.0, -4.8, 0.85], [-21.4, -6.2, 1.05],
+    [14.2, 3.2, 1.05], [15.2, 5.8, 0.88], [21.6, 7.2, 1.15],
+    [-12.2, 9.5, 0.9], [12.2, 9.5, 0.9], [-12.2, -9.5, 0.9], [12.2, -9.5, 0.9],
+    [-16.0, 10.2, 1.25], [16.0, 10.2, 1.15], [-16.0, -10.2, 1.25], [16.0, -10.2, 1.15],
+  ];
+  const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushSpots.length);
+  const bushColors = ['#3d7a3e', '#4c8e45', '#5aa04e', '#356b38'];
+  bushSpots.forEach(([bx, bz, bs], i) => {
+    const by = terrainHeight(bx, bz);
+    dummy.position.set(bx, by + bs * 0.34, bz);
+    dummy.rotation.set(0, i * 1.7, 0);
+    dummy.scale.set(bs * 1.25, bs * 0.86, bs * 1.12);
+    dummy.updateMatrix();
+    bushInst.setMatrixAt(i, dummy.matrix);
+    tint.set(bushColors[i % bushColors.length]);
+    bushInst.setColorAt(i, tint);
+  });
+  bushInst.instanceMatrix.needsUpdate = true;
+  if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+  bushInst.receiveShadow = true;
+  scene.add(bushInst);
+
+  // --- Two Serene Shimmering Meadow Ponds (100% GPU ripple shader, only 2 draw calls!) ---
+  const pondUniforms = { uTime: { value: 0 } };
+  const pondMat = new THREE.ShaderMaterial({
+    uniforms: pondUniforms,
+    transparent: true,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 c = vUv - vec2(0.5);
+        float d = length(c) * 2.0;
+        float ripple = sin(d * 18.0 - uTime * 2.2) * 0.5 + 0.5;
+        float shimmer = sin(vUv.x * 24.0 + uTime * 1.3) * cos(vUv.y * 20.0 - uTime * 1.1) * 0.5 + 0.5;
+        vec3 deep = vec3(0.18, 0.48, 0.62);
+        vec3 shallow = vec3(0.38, 0.72, 0.80);
+        vec3 foam = vec3(0.84, 0.94, 0.96);
+        vec3 col = mix(deep, shallow, smoothstep(0.3, 0.88, d));
+        col = mix(col, foam, smoothstep(0.83, 0.96, d) * (0.45 + 0.35 * ripple));
+        col += vec3(0.08, 0.11, 0.12) * shimmer * (1.0 - d * 0.7);
+        float alpha = smoothstep(1.0, 0.92, d) * 0.92;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const pondBankMat = new THREE.MeshLambertMaterial({ color: '#c9b796' });
+  PONDS.forEach(({ x: px, z: pz, rx, rz, rotY }) => {
+    const py = terrainHeight(px, pz);
+    const bank = new THREE.Mesh(new THREE.CircleGeometry(1.0, 24), pondBankMat);
+    bank.rotation.x = -Math.PI / 2;
+    bank.rotation.z = rotY;
+    bank.scale.set(rx * 1.16, rz * 1.16, 1);
+    bank.position.set(px, py + 0.015, pz);
+    bank.receiveShadow = true;
+    scene.add(bank);
+
+    const water = new THREE.Mesh(new THREE.CircleGeometry(1.0, 24), pondMat);
+    water.rotation.x = -Math.PI / 2;
+    water.rotation.z = rotY;
+    water.scale.set(rx, rz, 1);
+    water.position.set(px, py + 0.04, pz);
+    scene.add(water);
+  });
+
+  // Scenic Stylized Lush Pine/Tree Clusters encircling the valley & framing pond shorelines
   const treeSpots = [
-    ['trees_A_large', -16.5,  3.5, 4.4, 0.4], ['trees_B_large',  16.5,  3.5, 4.2, 1.2],
-    ['trees_B_large', -16.5, -3.5, 4.5, 2.1], ['trees_A_large',  16.5, -3.5, 4.3, 0.7],
+    ['trees_A_large', -16.5,  5.2, 4.4, 0.4], ['trees_B_large',  26.2,  6.8, 4.4, 1.2],
+    ['trees_B_large', -25.8, -6.4, 4.5, 2.1], ['trees_A_large',  16.5, -5.2, 4.3, 0.7],
     ['trees_A_medium', -24,  18, 4.8, 0.3],   ['trees_B_large',  24,  18, 5.2, 1.7],
     ['trees_B_large', -24, -18, 5.0, 2.6],    ['trees_A_medium',  24, -18, 4.8, 0.9],
     ['trees_A_large', -28,   2, 5.5, 1.4],    ['trees_B_large',  28,   4, 5.4, 2.3],
@@ -449,12 +630,25 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     g.add(innerFlame);
 
     if (i === 0 || i === 3) {
-      const fl = new THREE.PointLight(lightCol, 4.2, 13, 1.5);
+      const fl = new THREE.PointLight(lightCol, 3.6, 13, 1.5);
       fl.position.y = 3.0;
       g.add(fl);
       animatables.fireLights.push({ light: fl, side: i === 0 ? 'b' : 'w', phase: i * 2.1 });
     }
-    animatables.flames.push({ mesh: flame, inner: innerFlame, side: i < 2 ? 'b' : 'w', phase: i * 1.7 });
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createSoftParticleTexture(),
+        color: outerCol,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    halo.position.y = 2.75;
+    halo.scale.set(1.85, 1.85, 1);
+    g.add(halo);
+    animatables.flames.push({ mesh: flame, inner: innerFlame, halo, side: i < 2 ? 'b' : 'w', phase: i * 1.7 });
     g.position.set(cx, -0.05, cz);
     scene.add(g);
   });
@@ -687,6 +881,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
       for (const f of animatables.flames) {
         f.mesh.material.color.set(f.side === 'w' ? wOuter : bOuter);
         f.inner.material.color.set(f.side === 'w' ? wInner : bInner);
+        if (f.halo) f.halo.material.color.set(f.side === 'w' ? wOuter : bOuter);
       }
       for (const fl of animatables.fireLights) {
         fl.light.color.set(fl.side === 'w' ? wOuter : bOuter);
@@ -722,6 +917,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
       grassUniforms.uTime.value = time;
       bannerTimeUniform.value = time;
       pollenUniforms.uTime.value = time;
+      pondUniforms.uTime.value = time;
       whiteWisps.u.uTime.value = time;
       blackEmbers.u.uTime.value = time;
       for (const f of animatables.flames) {
