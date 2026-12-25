@@ -1021,17 +1021,27 @@ window.addEventListener('resize', () => {
   markShadowDirty();
 });
 
-// Initial live diorama behind the title screen (preload any drop-in .glb models first!)
+// Initial live diorama behind the title screen — wait for KayKit GLBs so old fallback models never flash!
+const startBtnEl = document.getElementById('btn-start');
+if (startBtnEl) {
+  startBtnEl.disabled = true;
+  startBtnEl.textContent = '⏳ Đang tải quân cờ 3D...';
+  startBtnEl.style.opacity = '0.75';
+}
 glbManager.setPalette(paletteMode);
-glbManager.preloadAll().then(() => {
+glbManager.preloadAll().finally(() => {
   const loaded = glbManager.getLoadedSummary();
   if (loaded.length > 0) console.info('[Steppe Chess] Custom GLB models active:', loaded);
   glbManager.setPalette(paletteMode);
   spawnPiecesFromBoard();
   renderHud();
   updateClockUi(true);
+  if (startBtnEl) {
+    startBtnEl.disabled = false;
+    startBtnEl.textContent = '⚔ Khai Chiến';
+    startBtnEl.style.opacity = '1';
+  }
 });
-spawnPiecesFromBoard();
 renderHud();
 
 // ---- Main Animation Loop ----
