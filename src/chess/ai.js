@@ -174,3 +174,47 @@ export function computeBestMove(fen, level = 'medium') {
   return bestMove;
 }
 
+let aiWorker = null;
+let aiReqSeq = 1;
+const aiPending = new Map();
+
+function ensureAiWorker() {
+  if (typeof Worker === 'undefined') return null;
+  if (aiWorker) return aiWorker;
+  try {
+    aiWorker = new Worker(new URL('./ai.worker.js', import.meta.url), { type: 'module' });
+    aiWorker.onmessage = (ev) => {
+      const { id, move } = ev.data || {};
+      const entry = aiPending.get(id);
+      if (!entry) return;
+      aiPending.delete(id);
+      entry.resolve(move || null);
+    };
+    aiWorker.onerror = () => {
+      for (const [, entry] of aiPending.entries()) entry.resolve(null);
+      aiPending.clear();
+      aiWorker.terminate();
+      aiWorker = null;
+    };
+    return aiWorker;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Run minimax off the main thread in a Web Worker when available, falling back
+ * to synchronous computation in non-Worker environments (e.g. Node tests).
+ */
+export function computeBestMoveAsync(fen, level = 'medium') {
+  const worker = ensureAiWorker();
+  if (!worker) {
+    return Promise.resolve(computeBestMove(fen, level));
+  }
+  const id = aiReqSeq++;
+  return new Promise((resolve) => {
+    aiPending.set(id, { resolve });
+    worker.postMessage({ id, fen, level });
+  });
+}
+

@@ -2,7 +2,7 @@
 <html lang="vi">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Cờ Vua Thảo Nguyên 3D (Chessorax) — Chơi Cờ Vua Online Miễn Phí</title>
     <meta name="description" content="Chơi Cờ Vua Thảo Nguyên 3D miễn phí trên web & điện thoại tại Chessorax. Đấu AI 3 cấp, 2 người cùng máy, tạo phòng chơi Online thời gian thực với bạn bè, ghép ngẫu nhiên, luật FIDE chuẩn và hiệu ứng kiếm khí sống động." />
     <meta name="keywords" content="cờ vua 3d, chơi cờ vua online, cờ vua thảo nguyên, chessorax, cờ vua miễn phí, chơi cờ vua với bạn bè, đấu ai cờ vua, 3d chess online" />
@@ -104,6 +104,7 @@
         </div>
 
         <button id="btn-start" class="btn-primary">⚔ Khai Chiến</button>
+        <button id="btn-start-shop" class="dock-btn" style="width:100%;justify-content:center;margin-top:8px">🛍 Tài khoản · Cửa hàng · Kho đồ</button>
       </div>
     </div>
 
@@ -173,6 +174,7 @@
         <button id="btn-cam-toggle" class="dock-btn" title="Đổi góc nhìn">🗺 <span>Trên cao</span></button>
         <button id="btn-flip" class="dock-btn" title="Đảo góc bàn cờ">🔄 <span>Xoay bàn</span></button>
         <button id="btn-settings" class="dock-btn" title="Mở cài đặt trò chơi">⚙ <span>Cài đặt</span></button>
+        <button id="btn-shop" class="dock-btn" title="Tài khoản, Cửa hàng & Kho đồ">🛍 <span>Shop</span></button>
         <button id="btn-resign" class="dock-btn danger hidden" title="Đầu hàng ván Online">🏳 <span>Đầu hàng</span></button>
         <button id="btn-restart" class="dock-btn danger" title="Bắt đầu ván mới / Sảnh">⟳ <span>Ván mới</span></button>
       </div>
@@ -195,6 +197,7 @@
           <button id="m-btn-settings" class="drawer-item">⚙ Cài đặt</button>
           <button id="m-btn-history" class="drawer-item">📜 Biên bản</button>
           <button id="m-btn-online" class="drawer-item">🌐 Sảnh Online</button>
+          <button id="m-btn-shop" class="drawer-item">🛍 Shop & Tài khoản</button>
           <button id="m-btn-resign" class="drawer-item danger hidden">🏳 Đầu hàng</button>
           <button id="m-btn-restart" class="drawer-item danger">⟳ Ván mới</button>
           <button id="m-btn-menu" class="drawer-item">🏠 Về màn chính</button>
@@ -272,6 +275,71 @@
             <button id="btn-refresh-rank" class="mini-pill">↻ Làm mới</button>
           </div>
           <div id="leaderboard-list" class="online-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Account, Play-Earned Shop & Inventory Modal -->
+    <div id="shop-modal" class="modal hidden">
+      <div class="modal-card online-card">
+        <div class="settings-head">
+          <h3>🛍 Tài khoản & Cửa hàng</h3>
+          <button id="btn-shop-close" class="icon-btn" title="Đóng">✕</button>
+        </div>
+
+        <div class="online-tabs shop-tabs">
+          <button class="tab-btn active" data-stab="account">Tài khoản</button>
+          <button class="tab-btn" data-stab="shop">Cửa hàng</button>
+          <button class="tab-btn" data-stab="inventory">Kho đồ</button>
+        </div>
+
+        <div id="stab-account" class="stab-panel">
+          <div id="account-guest-panel">
+            <div class="setting-hint" style="margin-bottom:10px">Khách vẫn chơi tự do không cần đăng nhập. Đăng ký để lưu ví xu (chỉ kiếm bằng chơi cờ, không nạp tiền thật), bàn cờ & kho đồ.</div>
+            <label class="online-field">
+              Tên đăng nhập (3–24 ký tự không dấu)
+              <input id="auth-username" type="text" maxlength="24" autocomplete="username" placeholder="vd: ky_thu_01" />
+            </label>
+            <label class="online-field">
+              Mật khẩu (≥ 8 ký tự)
+              <input id="auth-password" type="password" maxlength="128" autocomplete="current-password" placeholder="Tối thiểu 8 ký tự" />
+            </label>
+            <label class="online-field">
+              Tên hiển thị (khi đăng ký mới)
+              <input id="auth-display-name" type="text" maxlength="28" placeholder="Tên kỳ thủ của bạn" />
+            </label>
+            <div class="online-actions">
+              <button id="btn-auth-login" class="btn-primary">Đăng nhập</button>
+              <button id="btn-auth-register" class="btn-secondary">Đăng ký (+150 xu)</button>
+            </div>
+          </div>
+          <div id="account-user-panel" class="hidden">
+            <div class="online-row" style="margin-bottom:10px">
+              <div>
+                <strong id="acc-display-name">Kỳ thủ</strong>
+                <small id="acc-stats-line">Thắng 0 · Hòa 0 · Thua 0</small>
+              </div>
+              <span class="mini-pill" id="acc-wallet-pill">🪙 0 xu</span>
+            </div>
+            <button id="btn-auth-logout" class="dock-btn danger" style="width:100%;justify-content:center">Đăng xuất</button>
+          </div>
+          <div class="setting-hint" id="shop-status-msg"></div>
+        </div>
+
+        <div id="stab-shop" class="stab-panel hidden">
+          <div class="list-head">
+            <span>Vật phẩm trang trí (không ảnh hưởng luật cờ)</span>
+            <span class="mini-pill" id="shop-wallet-pill">Khách</span>
+          </div>
+          <div id="shop-catalog-list" class="online-list"></div>
+        </div>
+
+        <div id="stab-inventory" class="stab-panel hidden">
+          <div class="list-head">
+            <span>Bộ sưu tập đã sở hữu</span>
+            <button id="btn-refresh-inventory" class="mini-pill">↻ Làm mới</button>
+          </div>
+          <div id="inventory-list" class="online-list"></div>
         </div>
       </div>
     </div>

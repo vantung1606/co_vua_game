@@ -1258,6 +1258,38 @@ export class GlbPieceManager {
   }
 
   disposePiece(piece) {
+    if (!piece) return;
+    const color = piece.userData?.color;
+    const accentGroup = color && this.accentMats[color];
+    const ownedAccentSet = new Set();
+    if (accentGroup) {
+      piece.traverse?.((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mList = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mList) {
+          for (const bucket of ['saddle', 'trim', 'velvet', 'gem']) {
+            const arr = accentGroup[bucket];
+            const idx = arr.indexOf(m);
+            if (idx !== -1) {
+              arr.splice(idx, 1);
+              ownedAccentSet.add(m);
+            }
+          }
+        }
+      });
+    }
+    for (const m of ownedAccentSet) m.dispose?.();
+    if (piece.userData?.badge?.material) {
+      piece.userData.badge.material.dispose();
+    }
+    if (piece.userData?.facing) {
+      for (const child of piece.userData.facing.children) {
+        if (child.isMesh && child.material?.map === SOFT_SHADOW_TEX) {
+          child.geometry?.dispose();
+          child.material?.dispose();
+        }
+      }
+    }
     if (piece?.userData?.mixer) {
       piece.userData.mixer.stopAllAction();
       this.mixers.delete(piece.userData.mixer);

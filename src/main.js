@@ -2,7 +2,7 @@ import './styles.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ChessRules, PIECE_LABELS, coordsToSquare } from './chess/rules.js';
-import { computeBestMove } from './chess/ai.js';
+import { computeBestMoveAsync } from './chess/ai.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { buildSteppeWorld } from './scene/steppeWorld.js';
 import { ChessBoard3D, squareToWorldPos } from './scene/chessBoard3D.js';
@@ -11,6 +11,10 @@ import { GlbPieceManager } from './scene/glbLoader.js';
 import { BattleEffects } from './scene/battleEffects.js';
 import { CombatAnimator, updateWarriorIdle } from './scene/combatAnimator.js';
 import { OnlineClient } from './online/onlineClient.js';
+import { QUALITY_PRESETS, formatClock } from './core/formatters.js';
+import { loadPalettePref, loadQualityPref, loadTimePrefs, readStorage, writeStorage } from './ui/storage.js';
+import { renderLeaderboardHtml, renderMatchHistoryHtml, renderPublicRoomsHtml } from './ui/onlineView.js';
+import { renderInventoryHtml, renderShopCatalogHtml } from './ui/accountShop.js';
 
 // ---- Scene & Renderer ----
 const root = document.getElementById('canvas-root');
@@ -133,23 +137,16 @@ let onlineRoom = null;
 let myOnlineColor = null;
 let inWaitingQueue = false;
 let onlineModalOpen = false;
+let shopModalOpen = false;
 let waitingModalOpen = false;
+let currentUser = null;
+let activeBoardTheme = 'steppe-royal';
 let pendingOnlineFinishRoom = null;
 let onlineMoveQueue = Promise.resolve();
+let gameEpoch = 0;
 let toastTimer = null;
-let showBadges = false;
-try {
-  showBadges = localStorage.getItem('steppe_chess_badges') === '1';
-} catch {
-  // Ignore storage restrictions
-}
-let autoFlipPvp = true;
-try {
-  const savedAutoFlip = localStorage.getItem('steppe_chess_auto_flip');
-  if (savedAutoFlip === '0') autoFlipPvp = false;
-} catch {
-  // Ignore storage restrictions
-}
+let showBadges = readStorage('steppe_chess_badges') === '1';
+let autoFlipPvp = readStorage('steppe_chess_auto_flip') !== '0';
 let flipped = false;
 let cameraPreset = 'tactical';
 let pendingPromotion = null; // { from, to }
@@ -157,36 +154,15 @@ let settingsOpen = false;
 let timeoutWinner = null; // 'w' | 'b' | null
 
 // Chess Clock State (seconds; 0 = unlimited)
-let timeLimitSec = 600;
-let timeIncSec = 0;
-try {
-  const savedMin = localStorage.getItem('steppe_chess_time_min');
-  const savedInc = localStorage.getItem('steppe_chess_time_inc');
-  if (savedMin !== null && Number.isFinite(Number(savedMin))) {
-    timeLimitSec = Math.max(0, Math.min(180, Math.floor(Number(savedMin)))) * 60;
-  }
-  if (savedInc !== null && Number.isFinite(Number(savedInc))) {
-    timeIncSec = Math.max(0, Math.min(60, Math.floor(Number(savedInc))));
-  }
-} catch {
-  // Ignore storage restrictions
-}
+let { timeLimitSec, timeIncSec } = loadTimePrefs();
 let clocks = { w: timeLimitSec, b: timeLimitSec };
 let lastClockText = { w: '', b: '' };
-
-function formatClock(sec) {
-  if (timeLimitSec <= 0) return '∞';
-  const s = Math.max(0, Math.ceil(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, '0')}`;
-}
 
 function updateClockUi(force = false) {
   for (const side of ['w', 'b']) {
     const el = document.getElementById(side === 'w' ? 'clock-white' : 'clock-black');
     if (!el) continue;
-    const text = formatClock(clocks[side]);
+    const text = formatClock(clocks[side], timeLimitSec);
     if (force || text !== lastClockText[side]) {
       el.textContent = text;
       lastClockText[side] = text;
@@ -224,15 +200,7 @@ function handleTimeout(loser) {
 }
 
 // Colorblind-safe Palette Mode
-let paletteMode = 'colorblind';
-try {
-  const savedPal = localStorage.getItem('steppe_chess_palette');
-  if (savedPal === 'colorblind' || savedPal === 'mono' || savedPal === 'classic') {
-    paletteMode = savedPal;
-  }
-} catch {
-  // Ignore storage restrictions
-}
+let paletteMode = loadPalettePref();
 
 function updatePieceHint(piece = null, square = null, moveCount = null) {
   const box = document.getElementById('piece-hint');
@@ -274,17 +242,8 @@ function showToast(msg, ms = 2600) {
   }, ms);
 }
 
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function isUiBlocked() {
-  return settingsOpen || onlineModalOpen || waitingModalOpen;
+  return settingsOpen || onlineModalOpen || shopModalOpen || waitingModalOpen;
 }
 
 const battleBannerEl = document.getElementById('battle-banner');
@@ -341,11 +300,7 @@ function spawnPiecesFromBoard() {
 
 function setBadgesVisible(visible) {
   showBadges = visible;
-  try {
-    localStorage.setItem('steppe_chess_badges', visible ? '1' : '0');
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_badges', visible ? '1' : '0');
   for (const mesh of pieceMeshes.values()) {
     if (mesh.userData.badge && !mesh.userData.fallen) {
       mesh.userData.badge.visible = visible;
@@ -360,11 +315,7 @@ function setBadgesVisible(visible) {
 
 function applyPalette(mode) {
   paletteMode = mode === 'mono' || mode === 'classic' ? mode : 'colorblind';
-  try {
-    localStorage.setItem('steppe_chess_palette', paletteMode);
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_palette', paletteMode);
   document.body.dataset.palette = paletteMode;
   glbManager.setPalette(paletteMode, pieceMeshes);
   board3D.setPalette(paletteMode);
@@ -416,7 +367,14 @@ function renderHud() {
   for (let i = 0; i < hist.length; i += 2) {
     const row = document.createElement('div');
     row.className = 'move-row';
-    row.innerHTML = `<span class="idx">${i / 2 + 1}.</span><span>${hist[i].san}</span><span>${hist[i + 1]?.san || ''}</span>`;
+    const idxSpan = document.createElement('span');
+    idxSpan.className = 'idx';
+    idxSpan.textContent = `${i / 2 + 1}.`;
+    const whiteSpan = document.createElement('span');
+    whiteSpan.textContent = hist[i].san;
+    const blackSpan = document.createElement('span');
+    blackSpan.textContent = hist[i + 1]?.san || '';
+    row.append(idxSpan, whiteSpan, blackSpan);
     listEl.appendChild(row);
   }
   listEl.scrollTop = listEl.scrollHeight;
@@ -450,11 +408,7 @@ function cancelPendingFlip() {
 
 function setAutoFlipPvp(enabled) {
   autoFlipPvp = Boolean(enabled);
-  try {
-    localStorage.setItem('steppe_chess_auto_flip', autoFlipPvp ? '1' : '0');
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_auto_flip', autoFlipPvp ? '1' : '0');
   const btn = document.getElementById('btn-auto-flip');
   if (btn) {
     btn.textContent = autoFlipPvp ? 'Bật' : 'Tắt';
@@ -555,6 +509,7 @@ function setCameraPreset(preset) {
 // ---- Execute Legal Move with Full 3D Choreography ----
 async function executeMove(from, to, promotion = 'q') {
   if (busy) return;
+  const epoch = gameEpoch;
   const preMovePiece = rules.getPieceAt(from);
   if (!preMovePiece) return;
 
@@ -586,16 +541,19 @@ async function executeMove(from, to, promotion = 'q') {
     const atkName = PIECE_LABELS[move.piece].name;
     const defName = PIECE_LABELS[move.captured].name;
     await animator.playBattleCapture(attackerMesh, defenderMesh, fromPos, squareToWorldPos(capturedSquare), atkName, defName);
+    if (epoch !== gameEpoch) return;
     glbManager.disposePiece(defenderMesh);
     piecesGroup.remove(defenderMesh);
     pieceMeshes.delete(capturedSquare);
     // If en passant, slide attacker cleanly into actual destination square `to`
     if (capturedSquare !== to) {
       await animator.walkTo(attackerMesh, squareToWorldPos(capturedSquare), toPos, 200, 0.04);
+      if (epoch !== gameEpoch) return;
       attackerMesh.position.copy(toPos);
     }
   } else if (attackerMesh) {
     await animator.playMove(attackerMesh, fromPos, toPos);
+    if (epoch !== gameEpoch) return;
   }
 
   pieceMeshes.delete(from);
@@ -613,6 +571,7 @@ async function executeMove(from, to, promotion = 'q') {
     const rookMesh = pieceMeshes.get(rookFrom);
     if (rookMesh) {
       await animator.playMove(rookMesh, squareToWorldPos(rookFrom), squareToWorldPos(rookTo));
+      if (epoch !== gameEpoch) return;
       pieceMeshes.delete(rookFrom);
       rookMesh.position.copy(squareToWorldPos(rookTo));
       rookMesh.userData.square = rookTo;
@@ -652,6 +611,7 @@ async function executeMove(from, to, promotion = 'q') {
     if (defeatedKing) {
       camGoalTarget = defeatedKing.position.clone().add(new THREE.Vector3(0, 1.0, 0));
       await animator.playKingDefeat(defeatedKing);
+      if (epoch !== gameEpoch) return;
     }
     busy = false;
     if (gameMode === 'online') {
@@ -698,11 +658,13 @@ async function executeMove(from, to, promotion = 'q') {
     syncAutoFlipForTurn(240);
   }
 
-  // Trigger AI turn when playing vs AI
+  // Trigger AI turn when playing vs AI (runs in Web Worker off main thread!)
   if (gameMode === 'ai' && rules.getTurn() === 'b' && !rules.isGameOver() && !timeoutWinner) {
+    const turnEpoch = gameEpoch;
     setTimeout(async () => {
-      if (busy || isUiBlocked() || rules.isGameOver() || timeoutWinner || rules.getTurn() !== 'b') return;
-      const best = computeBestMove(rules.getFen(), aiLevel);
+      if (turnEpoch !== gameEpoch || busy || isUiBlocked() || rules.isGameOver() || timeoutWinner || rules.getTurn() !== 'b') return;
+      const best = await computeBestMoveAsync(rules.getFen(), aiLevel);
+      if (turnEpoch !== gameEpoch || busy || isUiBlocked() || rules.isGameOver() || timeoutWinner || rules.getTurn() !== 'b') return;
       if (best) {
         await executeMove(best.from, best.to, best.promotion || 'q');
       }
@@ -801,7 +763,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
       selectedSquare = null;
       legalMoves = [];
       board3D.clearSelection();
-      void online.makeMove(fromSq, clickedSq, 'q');
+      void online.makeMove(fromSq, clickedSq, 'q', rules.getHistory().length);
       return;
     }
     void executeMove(selectedSquare, clickedSq);
@@ -896,6 +858,9 @@ function showOnlineGameOver(room) {
   } else if (room.endReason === 'TIMEOUT') {
     title = 'HẾT GIỜ!';
     sub = `${winnerLabel} chiến thắng do đối thủ hết thời gian.`;
+  } else if (room.endReason === 'ABANDON') {
+    title = 'BỎ TRẬN';
+    sub = `${winnerLabel} chiến thắng do đối thủ mất kết nối quá lâu.`;
   } else if (room.endReason === 'STALEMATE') {
     title = 'HÒA CỜ (BẾ TẮC)';
     sub = 'Không còn nước đi hợp lệ.';
@@ -960,11 +925,6 @@ function setOnlineStatus(msg, isError = false) {
   el.style.color = isError ? '#fda4af' : '';
 }
 
-function formatTimeLimitLabel(sec, inc = 0) {
-  if (!sec || sec <= 0) return '∞';
-  return `${Math.round(sec / 60)}p${inc > 0 ? `+${inc}` : ''}`;
-}
-
 async function copyRoomInvite(code) {
   if (!code) return;
   const link = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
@@ -983,6 +943,8 @@ async function copyRoomInvite(code) {
 }
 
 function hydrateOnlineRoomState(room, color) {
+  gameEpoch += 1;
+  animator.cancelAll();
   cancelPendingFlip();
   camArc = null;
   pendingOnlineFinishRoom = null;
@@ -1040,9 +1002,13 @@ function hydrateOnlineRoomState(room, color) {
 }
 
 const online = new OnlineClient({
-  onConnection: (ok) => {
-    if (!ok && gameMode === 'online' && onlineRoom?.status === 'playing') {
-      showToast('Mất kết nối máy chủ — đang giữ trạng thái phòng.', 3500);
+  onConnection: (ok, info = {}) => {
+    if (ok && info.reconnected && gameMode === 'online' && onlineRoom) {
+      showToast('Đã kết nối lại phòng đấu!', 2500);
+    } else if (!ok && info.replaced) {
+      showToast('Phiên đấu đã được mở ở tab/thiết bị khác.', 4000);
+    } else if (!ok && info.reconnecting && gameMode === 'online' && onlineRoom?.status === 'playing') {
+      showToast('Mất kết nối — đang tự động kết nối lại...', 3500);
     }
   },
   onRoomJoined: ({ color, room }) => {
@@ -1112,23 +1078,7 @@ async function refreshPublicRooms() {
   listEl.innerHTML = '<div class="setting-hint">Đang tải danh sách phòng...</div>';
   try {
     const data = await online.listPublicRooms();
-    const rooms = data.rooms || [];
-    if (rooms.length === 0) {
-      listEl.innerHTML = '<div class="setting-hint">Chưa có phòng công khai nào đang chờ. Hãy bấm Tạo Phòng ở tab Chơi ngay!</div>';
-      return;
-    }
-    listEl.innerHTML = rooms
-      .map(
-        (r) => `
-        <div class="online-row">
-          <div>
-            <strong>${escapeHtml(r.white_name || 'Kỳ thủ')} · ${escapeHtml(r.code)}</strong>
-            <small>⏱ ${formatTimeLimitLabel(r.time_limit_sec, r.time_inc_sec)} · Đang chờ đối thủ</small>
-          </div>
-          <button class="mini-pill" data-join-room="${escapeHtml(r.code)}">Vào</button>
-        </div>`
-      )
-      .join('');
+    listEl.innerHTML = renderPublicRoomsHtml(data.rooms || []);
     listEl.querySelectorAll('[data-join-room]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const name = document.getElementById('input-player-name')?.value?.trim() || 'Kỳ thủ';
@@ -1137,7 +1087,7 @@ async function refreshPublicRooms() {
       });
     });
   } catch (err) {
-    listEl.innerHTML = `<div class="setting-hint">${escapeHtml(err.message || 'Không tải được phòng.')}</div>`;
+    listEl.textContent = err.message || 'Không tải được phòng.';
   }
 }
 
@@ -1147,34 +1097,9 @@ async function refreshMatchHistory() {
   listEl.innerHTML = '<div class="setting-hint">Đang tải lịch sử đấu...</div>';
   try {
     const data = await online.listRecentMatches();
-    const matches = data.matches || [];
-    if (matches.length === 0) {
-      listEl.innerHTML = '<div class="setting-hint">Chưa có trận đấu online nào được lưu.</div>';
-      return;
-    }
-    const reasonMap = {
-      CHECKMATE: 'Chiếu hết',
-      RESIGN: 'Đầu hàng',
-      TIMEOUT: 'Hết giờ',
-      STALEMATE: 'Bế tắc',
-      DRAW: 'Hòa cờ',
-    };
-    listEl.innerHTML = matches
-      .map((m) => {
-        const result = m.winner_color === 'w' ? 'Trắng thắng' : m.winner_color === 'b' ? 'Đen thắng' : 'Hòa';
-        const reason = reasonMap[m.end_reason] || m.end_reason || 'Kết thúc';
-        return `
-        <div class="online-row">
-          <div>
-            <strong>${escapeHtml(m.white_name)} vs ${escapeHtml(m.black_name)}</strong>
-            <small>${escapeHtml(result)} (${escapeHtml(reason)}) · ${Number(m.total_moves) || 0} nước · Phòng ${escapeHtml(m.room_code)}</small>
-          </div>
-          <span class="mini-pill">${escapeHtml(m.time_control || '∞')}</span>
-        </div>`;
-      })
-      .join('');
+    listEl.innerHTML = renderMatchHistoryHtml(data.matches || []);
   } catch (err) {
-    listEl.innerHTML = `<div class="setting-hint">${escapeHtml(err.message || 'Không tải được lịch sử.')}</div>`;
+    listEl.textContent = err.message || 'Không tải được lịch sử.';
   }
 }
 
@@ -1184,29 +1109,9 @@ async function refreshLeaderboard() {
   listEl.innerHTML = '<div class="setting-hint">Đang tải bảng xếp hạng...</div>';
   try {
     const data = await online.getLeaderboard();
-    const players = data.players || [];
-    if (players.length === 0) {
-      listEl.innerHTML = '<div class="setting-hint">Chưa có kỳ thủ nào hoàn tất ván đấu.</div>';
-      return;
-    }
-    listEl.innerHTML = players
-      .map((p, idx) => {
-        const wins = Number(p.wins) || 0;
-        const draws = Number(p.draws) || 0;
-        const losses = Number(p.losses) || 0;
-        const pts = wins * 3 + draws;
-        return `
-        <div class="online-row">
-          <div>
-            <strong>#${idx + 1} ${escapeHtml(p.display_name || 'Kỳ thủ')}</strong>
-            <small>Thắng ${wins} · Hòa ${draws} · Thua ${losses}</small>
-          </div>
-          <span class="mini-pill">${pts} điểm</span>
-        </div>`;
-      })
-      .join('');
+    listEl.innerHTML = renderLeaderboardHtml(data.players || []);
   } catch (err) {
-    listEl.innerHTML = `<div class="setting-hint">${escapeHtml(err.message || 'Không tải được xếp hạng.')}</div>`;
+    listEl.textContent = err.message || 'Không tải được xếp hạng.';
   }
 }
 
@@ -1446,8 +1351,11 @@ function startGame() {
     openOnlineModal('play');
     return;
   }
+  gameEpoch += 1;
+  animator.cancelAll();
   cancelPendingFlip();
   finishOpeningIntro();
+  busy = false;
   camArc = null;
   onlineRoom = null;
   myOnlineColor = null;
@@ -1489,12 +1397,8 @@ function syncTimeButtons() {
 function setTimeControl(totalSec, incSec = timeIncSec, resetNow = true) {
   timeLimitSec = Math.max(0, Math.min(180 * 60, Math.floor(totalSec)));
   timeIncSec = Math.max(0, Math.min(60, Math.floor(incSec)));
-  try {
-    localStorage.setItem('steppe_chess_time_min', String(Math.floor(timeLimitSec / 60)));
-    localStorage.setItem('steppe_chess_time_inc', String(timeIncSec));
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_time_min', Math.floor(timeLimitSec / 60));
+  writeStorage('steppe_chess_time_inc', timeIncSec);
   syncTimeButtons();
   if (resetNow) {
     resetClocks();
@@ -1538,32 +1442,16 @@ function applySpeed(mode) {
   document.querySelectorAll('[data-set-speed]').forEach((b) => b.classList.toggle('active', b.dataset.setSpeed === mode));
 }
 
-const QUALITY_ORDER = ['smooth', 'balanced', 'high'];
-const QUALITY_PRESETS = {
-  smooth: { label: 'Mượt', maxDpr: 1.0, minDpr: 0.85, shadows: false, shadowSize: 512, soft: false, throttle: true },
-  balanced: { label: 'Cân bằng', maxDpr: 1.5, minDpr: 1.0, shadows: true, shadowSize: 1024, soft: false, throttle: true },
-  high: { label: 'Cao', maxDpr: 2.0, minDpr: 1.35, shadows: true, shadowSize: 2048, soft: true, throttle: false },
-};
 let activeDpr = 1.0;
 let fpsWindowTime = 0;
 let fpsWindowFrames = 0;
 let highFpsStreak = 0;
-let qualityLevel = 'balanced';
-try {
-  const savedQuality = localStorage.getItem('steppe_chess_quality');
-  if (savedQuality && QUALITY_PRESETS[savedQuality]) qualityLevel = savedQuality;
-} catch {
-  // Ignore storage restrictions
-}
+let qualityLevel = loadQualityPref(QUALITY_PRESETS);
 
 function applyQuality(level) {
   const cfg = QUALITY_PRESETS[level] || QUALITY_PRESETS.balanced;
   qualityLevel = QUALITY_PRESETS[level] ? level : 'balanced';
-  try {
-    localStorage.setItem('steppe_chess_quality', qualityLevel);
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_quality', qualityLevel);
 
   const prevShadows = renderer.shadowMap.enabled;
   const targetType = cfg.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
@@ -1666,6 +1554,9 @@ document.getElementById('btn-apply-time').addEventListener('click', () => {
 });
 
 function returnToMainMenu() {
+  gameEpoch += 1;
+  animator.cancelAll();
+  busy = false;
   cancelPendingFlip();
   finishOpeningIntro();
   closeDrawer();
@@ -1733,7 +1624,7 @@ document.querySelectorAll('.promo-btn').forEach((btn) => {
       const { from, to } = pendingPromotion;
       pendingPromotion = null;
       if (gameMode === 'online') {
-        void online.makeMove(from, to, btn.dataset.piece);
+        void online.makeMove(from, to, btn.dataset.piece, rules.getHistory().length);
       } else {
         void executeMove(from, to, btn.dataset.piece);
       }
@@ -1742,14 +1633,14 @@ document.querySelectorAll('.promo-btn').forEach((btn) => {
 });
 
 // Shared action helpers for Desktop Dock & Mobile Drawer
-function handleHintAction() {
+async function handleHintAction() {
   if (gameMode === 'online') {
     showToast('Không dùng gợi ý trong trận Online.');
     return;
   }
   if (busy || isUiBlocked() || timeoutWinner || rules.isGameOver()) return;
-  const best = computeBestMove(rules.getFen(), 'medium');
-  if (best) {
+  const best = await computeBestMoveAsync(rules.getFen(), 'medium');
+  if (best && !busy && !rules.isGameOver()) {
     board3D.setHint(best.from, best.to);
     sound.playSelect();
   }
@@ -1761,6 +1652,8 @@ function handleUndoAction() {
     return;
   }
   if (busy) return;
+  gameEpoch += 1;
+  animator.cancelAll();
   orbitVictory = false;
   timeoutWinner = null;
   document.getElementById('gameover-modal').classList.add('hidden');
@@ -1901,6 +1794,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key !== 'Escape') return;
   if (settingsOpen) closeSettings();
+  else if (shopModalOpen) closeShopModal();
   else if (onlineModalOpen) closeOnlineModal();
   else closeDrawer();
 });
@@ -1925,8 +1819,206 @@ document.getElementById('btn-toggle-panel').addEventListener('click', (e) => {
   e.currentTarget.textContent = collapsed ? '+' : '−';
 });
 
-// Resize
-window.addEventListener('resize', () => {
+// ---- Account, Play-Earned Shop & Inventory ----
+function applyBoardThemeFromItem(itemId) {
+  const themeKey = itemId === 'board_obsidian_dunes' ? 'obsidian-dunes' : 'steppe-royal';
+  activeBoardTheme = themeKey;
+  board3D.setBoardTheme(themeKey);
+  steppeWorld.setBoardTheme(themeKey);
+  markShadowDirty();
+}
+
+function setShopStatus(msg, isError = false) {
+  const el = document.getElementById('shop-status-msg');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.color = isError ? '#fda4af' : '';
+}
+
+function syncAccountUi() {
+  const guestPanel = document.getElementById('account-guest-panel');
+  const userPanel = document.getElementById('account-user-panel');
+  const shopWallet = document.getElementById('shop-wallet-pill');
+  if (currentUser) {
+    guestPanel?.classList.add('hidden');
+    userPanel?.classList.remove('hidden');
+    const nameEl = document.getElementById('acc-display-name');
+    const statsEl = document.getElementById('acc-stats-line');
+    const balEl = document.getElementById('acc-wallet-pill');
+    if (nameEl) nameEl.textContent = `${currentUser.displayName} (@${currentUser.username})`;
+    if (statsEl) statsEl.textContent = `Thắng ${currentUser.wins} · Hòa ${currentUser.draws} · Thua ${currentUser.losses}`;
+    if (balEl) balEl.textContent = `🪙 ${currentUser.walletBalance} xu`;
+    if (shopWallet) shopWallet.textContent = `🪙 ${currentUser.walletBalance} xu`;
+    if (currentUser.equipped?.board) {
+      applyBoardThemeFromItem(currentUser.equipped.board);
+    }
+  } else {
+    guestPanel?.classList.remove('hidden');
+    userPanel?.classList.add('hidden');
+    if (shopWallet) shopWallet.textContent = 'Chưa đăng nhập';
+  }
+}
+
+async function refreshShopCatalog() {
+  const listEl = document.getElementById('shop-catalog-list');
+  if (!listEl) return;
+  listEl.innerHTML = '<div class="setting-hint">Đang tải cửa hàng...</div>';
+  try {
+    const data = await online.getCatalog();
+    listEl.innerHTML = renderShopCatalogHtml(data.items || [], Boolean(currentUser));
+    bindShopItemButtons(listEl);
+  } catch (err) {
+    listEl.textContent = err.message || 'Không tải được cửa hàng.';
+  }
+}
+
+async function refreshInventory() {
+  const listEl = document.getElementById('inventory-list');
+  if (!listEl) return;
+  if (!currentUser) {
+    listEl.innerHTML = '<div class="setting-hint">Đăng nhập ở tab Tài khoản để xem và trang bị vật phẩm.</div>';
+    return;
+  }
+  listEl.innerHTML = '<div class="setting-hint">Đang tải kho đồ...</div>';
+  try {
+    const data = await online.getInventory();
+    listEl.innerHTML = renderInventoryHtml(data.owned || [], data.equipped || {});
+    bindShopItemButtons(listEl);
+  } catch (err) {
+    listEl.textContent = err.message || 'Không tải được kho đồ.';
+  }
+}
+
+function bindShopItemButtons(container) {
+  container.querySelectorAll('[data-buy-item]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const itemId = btn.dataset.buyItem;
+      const idemKey = `buy_${itemId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      btn.disabled = true;
+      try {
+        const res = await online.purchaseItem(itemId, idemKey);
+        if (currentUser) currentUser.walletBalance = res.balance;
+        syncAccountUi();
+        showToast('Mua vật phẩm thành công!');
+        await Promise.all([refreshShopCatalog(), refreshInventory()]);
+      } catch (err) {
+        showToast(err.message || 'Không mua được vật phẩm.', 3200);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+  container.querySelectorAll('[data-equip-item]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const itemId = btn.dataset.equipItem;
+      btn.disabled = true;
+      try {
+        const res = await online.equipItem(itemId);
+        if (currentUser) currentUser.equipped = res.equipped;
+        syncAccountUi();
+        showToast('Đã trang bị vật phẩm!');
+        await Promise.all([refreshShopCatalog(), refreshInventory()]);
+      } catch (err) {
+        showToast(err.message || 'Không trang bị được vật phẩm.', 3200);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function switchShopTab(tab) {
+  document.querySelectorAll('[data-stab]').forEach((b) => b.classList.toggle('active', b.dataset.stab === tab));
+  document.querySelectorAll('.stab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== `stab-${tab}`));
+  if (tab === 'shop') void refreshShopCatalog();
+  else if (tab === 'inventory') void refreshInventory();
+}
+
+function openShopModal(tab = 'account') {
+  closeDrawer();
+  closeSettings();
+  closeOnlineModal();
+  shopModalOpen = true;
+  syncAccountUi();
+  document.getElementById('shop-modal')?.classList.remove('hidden');
+  switchShopTab(tab);
+}
+
+function closeShopModal() {
+  shopModalOpen = false;
+  document.getElementById('shop-modal')?.classList.add('hidden');
+}
+
+document.getElementById('btn-shop')?.addEventListener('click', () => openShopModal('shop'));
+document.getElementById('btn-start-shop')?.addEventListener('click', () => openShopModal('account'));
+document.getElementById('m-btn-shop')?.addEventListener('click', () => openShopModal('shop'));
+document.getElementById('btn-shop-close')?.addEventListener('click', closeShopModal);
+document.getElementById('shop-modal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'shop-modal') closeShopModal();
+});
+document.querySelectorAll('[data-stab]').forEach((btn) => {
+  btn.addEventListener('click', () => switchShopTab(btn.dataset.stab));
+});
+document.getElementById('btn-refresh-inventory')?.addEventListener('click', () => void refreshInventory());
+
+document.getElementById('btn-auth-register')?.addEventListener('click', async () => {
+  const username = document.getElementById('auth-username')?.value?.trim() || '';
+  const password = document.getElementById('auth-password')?.value || '';
+  const displayName = document.getElementById('auth-display-name')?.value?.trim() || username;
+  setShopStatus('Đang tạo tài khoản...');
+  try {
+    const res = await online.register({ username, password, displayName });
+    currentUser = res.user;
+    online.setName(currentUser.displayName);
+    syncAccountUi();
+    setShopStatus('Đăng ký thành công! Bạn nhận được 150 xu khởi đầu.');
+    showToast(`Chào mừng ${currentUser.displayName}! (+150 xu)`);
+  } catch (err) {
+    setShopStatus(err.message || 'Đăng ký thất bại.', true);
+  }
+});
+
+document.getElementById('btn-auth-login')?.addEventListener('click', async () => {
+  const username = document.getElementById('auth-username')?.value?.trim() || '';
+  const password = document.getElementById('auth-password')?.value || '';
+  setShopStatus('Đang đăng nhập...');
+  try {
+    const res = await online.login({ username, password });
+    currentUser = res.user;
+    online.setName(currentUser.displayName);
+    syncAccountUi();
+    setShopStatus('Đăng nhập thành công!');
+    showToast(`Xin chào ${currentUser.displayName}!`);
+  } catch (err) {
+    setShopStatus(err.message || 'Đăng nhập thất bại.', true);
+  }
+});
+
+document.getElementById('btn-auth-logout')?.addEventListener('click', async () => {
+  try {
+    await online.logout();
+  } catch {
+    // Ignore logout network error
+  }
+  currentUser = null;
+  applyBoardThemeFromItem('board_steppe_royal');
+  syncAccountUi();
+  setShopStatus('Đã đăng xuất (tiếp tục chơi chế độ Khách).');
+  showToast('Đã đăng xuất.');
+});
+
+// Restore session silently if user is logged in
+online.getMe().then((res) => {
+  if (res?.user) {
+    currentUser = res.user;
+    online.setName(currentUser.displayName);
+    syncAccountUi();
+  }
+}).catch(() => {});
+
+// Resize & Orientation change + WebGL context loss recovery
+let resizeTimer = null;
+function handleViewportResize() {
   const maxDpr = QUALITY_PRESETS[qualityLevel]?.maxDpr ?? 1.25;
   activeDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -1934,6 +2026,27 @@ window.addEventListener('resize', () => {
   renderer.setPixelRatio(activeDpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   markShadowDirty();
+}
+window.addEventListener('resize', () => {
+  handleViewportResize();
+  if (gameStarted && !busy) {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => setCameraPreset(cameraPreset), 180);
+  }
+});
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => {
+    handleViewportResize();
+    if (gameStarted) setCameraPreset(cameraPreset);
+  }, 150);
+});
+renderer.domElement.addEventListener('webglcontextlost', (ev) => {
+  ev.preventDefault();
+  showToast('Đồ họa WebGL tạm bị ngắt — đang chờ khôi phục...', 4500);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  markShadowDirty();
+  showToast('Đã khôi phục đồ họa 3D!', 2600);
 });
 
 // Initial live diorama behind the title screen — wait for KayKit GLBs so old fallback models never flash!
@@ -2031,12 +2144,17 @@ function animate() {
     }
   }
 
-  // Dramatic battle lighting dip so glowing kiếm khí blades pop cleanly across wide panoramic battlefield!
+  // Dramatic battle lighting dip + board theme lighting (sunlit meadow vs moonlit dunes!)
   const moodLerp = Math.min(1, dt * 8);
-  sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, battleMoodActive ? 0.82 : 1.82, moodLerp);
-  hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, battleMoodActive ? 0.30 : 0.48, moodLerp);
-  rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, battleMoodActive ? 0.88 : 0.42, moodLerp);
-  renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, battleMoodActive ? 0.84 : 0.96, moodLerp);
+  const isDunes = activeBoardTheme === 'obsidian-dunes';
+  const baseSun = isDunes ? 1.12 : 1.82;
+  const baseHemi = isDunes ? 0.36 : 0.48;
+  const baseRim = isDunes ? 0.68 : 0.42;
+  const baseExp = isDunes ? 0.90 : 0.96;
+  sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, battleMoodActive ? 0.68 : baseSun, moodLerp);
+  hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, battleMoodActive ? 0.24 : baseHemi, moodLerp);
+  rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, battleMoodActive ? 0.92 : baseRim, moodLerp);
+  renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, battleMoodActive ? 0.80 : baseExp, moodLerp);
 
   // Stop auto-transition if user manually grabs camera
   controls.update();

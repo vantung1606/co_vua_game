@@ -93,6 +93,7 @@ function polishWorldProp(obj, castShadow = true) {
 }
 
 export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
+  const worldRoot = new THREE.Group();
   const animatables = {
     grassUniforms: null,
     banners: [],
@@ -103,7 +104,8 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     worldPropsGroup: new THREE.Group(),
     windmillBlades: [],
   };
-  scene.add(animatables.worldPropsGroup);
+  worldRoot.add(animatables.worldPropsGroup);
+  scene.add(worldRoot);
 
   // --- Soft Cozy Golden-Afternoon Fantasy Sky Dome (calm, rich, zero glare!) ---
   const skyGeo = new THREE.SphereGeometry(265, 32, 20);
@@ -144,7 +146,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
       }
     `,
   });
-  scene.add(new THREE.Mesh(skyGeo, skyMat));
+  worldRoot.add(new THREE.Mesh(skyGeo, skyMat));
   // Soft atmospheric horizon haze (balanced & airy, zero whiteout!)
   // Linear distant-only horizon haze: 0% fog across the entire chessboard, armies & castles (0–42m)!
   scene.fog = new THREE.Fog('#c8e4fb', 42, 165);
@@ -167,7 +169,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
-  scene.add(terrain);
+  worldRoot.add(terrain);
 
   // --- 4,200 Optimized Lush Meadow Grass Tufts (MeshLambertMaterial is ~3x faster than PBR on Intel UHD!) ---
   const grassGeo = createMeadowGrassTuftGeometry();
@@ -284,7 +286,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   grassMesh.count = placed;
   grassMesh.instanceMatrix.needsUpdate = true;
   if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
-  scene.add(grassMesh);
+  worldRoot.add(grassMesh);
 
   // --- 260 Colorful Meadow Wildflowers (MeshLambertMaterial — crisp & super fast!) ---
   const flGeo = new THREE.DodecahedronGeometry(0.105, 0);
@@ -313,7 +315,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   flowers.count = flIdx;
   flowers.instanceMatrix.needsUpdate = true;
   if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
-  scene.add(flowers);
+  worldRoot.add(flowers);
 
   // --- Load Real KayKit Medieval Hexagon Kingdom Props asynchronously (100% matching art style!) ---
   const gltfLoader = new GLTFLoader();
@@ -442,7 +444,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, -0.068, zSign * 14.3);
     road.receiveShadow = true;
-    scene.add(road);
+    worldRoot.add(road);
   });
   // Subtle warm gravel/stone walkway ring framing the chessboard base
   const apronGeo = new THREE.BoxGeometry(BOARD_HALF * 2 + 4.4, 0.05, BOARD_HALF * 2 + 4.4);
@@ -452,7 +454,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   );
   apron.position.y = -0.095;
   apron.receiveShadow = true;
-  scene.add(apron);
+  worldRoot.add(apron);
 
   // --- Stepping Stone Walkways leading out from both Gate Arches toward the Meadow Ponds (1 InstancedMesh!) ---
   const stepGeo = new THREE.CylinderGeometry(0.48, 0.56, 0.08, 7);
@@ -473,7 +475,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   });
   stepInst.instanceMatrix.needsUpdate = true;
   stepInst.receiveShadow = true;
-  scene.add(stepInst);
+  worldRoot.add(stepInst);
 
   // --- 38 Lush Stylized Hedges & Meadow Bushes (1 single InstancedMesh draw call!) ---
   const bushGeo = new THREE.DodecahedronGeometry(0.58, 1);
@@ -505,7 +507,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   bushInst.instanceMatrix.needsUpdate = true;
   if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
   bushInst.receiveShadow = true;
-  scene.add(bushInst);
+  worldRoot.add(bushInst);
 
   // --- Two Serene Shimmering Meadow Ponds (100% GPU ripple shader, only 2 draw calls!) ---
   const pondUniforms = { uTime: { value: 0 } };
@@ -547,14 +549,14 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     bank.scale.set(rx * 1.16, rz * 1.16, 1);
     bank.position.set(px, py + 0.015, pz);
     bank.receiveShadow = true;
-    scene.add(bank);
+    worldRoot.add(bank);
 
     const water = new THREE.Mesh(new THREE.CircleGeometry(1.0, 24), pondMat);
     water.rotation.x = -Math.PI / 2;
     water.rotation.z = rotY;
     water.scale.set(rx, rz, 1);
     water.position.set(px, py + 0.04, pz);
-    scene.add(water);
+    worldRoot.add(water);
   });
 
   // Scenic Stylized Lush Pine/Tree Clusters encircling the valley & framing pond shorelines
@@ -597,6 +599,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   // --- Royal Faction Braziers (Sapphire Arcane Flame on White side, Crimson Fire on Black side!) ---
   const goldTrimMat = new THREE.MeshStandardMaterial({ color: '#d8a63c', roughness: 0.32, metalness: 0.80 });
   const pillarMat = new THREE.MeshStandardMaterial({ color: '#ded4bc', roughness: 0.72, metalness: 0.08 });
+  const brazierHaloTex = createSoftParticleTexture();
   [
     [-BOARD_HALF - 1.55, -BOARD_HALF - 1.55, '#fb7185', '#fef08a', '#f43f5e'],
     [ BOARD_HALF + 1.55, -BOARD_HALF - 1.55, '#fb7185', '#fef08a', '#f43f5e'],
@@ -638,7 +641,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     }
     const halo = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: createSoftParticleTexture(),
+        map: brazierHaloTex,
         color: outerCol,
         transparent: true,
         opacity: 0.42,
@@ -651,7 +654,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     g.add(halo);
     animatables.flames.push({ mesh: flame, inner: innerFlame, halo, side: i < 2 ? 'b' : 'w', phase: i * 1.7 });
     g.position.set(cx, -0.05, cz);
-    scene.add(g);
+    worldRoot.add(g);
   });
 
   // --- Vibrant Royal Kingdom War Banners (Golden Crown vs Skeleton Skull Crest!) ---
@@ -714,7 +717,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     animatables.banners.push({ mesh: cloth, side });
     g.position.set(bx, terrainHeight(bx, bz), bz);
     g.rotation.y = bx < 0 ? 0.35 : -0.35;
-    scene.add(g);
+    worldRoot.add(g);
   });
 
   // --- Fluffy Stylized Sunlit Clouds (10 light clouds!) ---
@@ -730,7 +733,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     const angle = (i / 10) * Math.PI * 2;
     const dist = 68 + Math.random() * 68;
     cg.position.set(Math.cos(angle) * dist, 34 + Math.random() * 14, Math.sin(angle) * dist);
-    scene.add(cg);
+    worldRoot.add(cg);
     animatables.clouds.push({ group: cg, speed: 0.45 + Math.random() * 0.5 });
   }
 
@@ -784,7 +787,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
       `,
     })
   );
-  scene.add(pollen);
+  worldRoot.add(pollen);
   animatables.pollenPoints = pollen;
 
   // --- Opposing Army Atmosphere: Cool Wind Petals (White side +Z) & Rising Amber Embers (Black side -Z) ---
@@ -833,7 +836,7 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
         `,
       })
     );
-    scene.add(pts);
+    worldRoot.add(pts);
     return { pts, u };
   };
   const whiteWisps = createArmyAtmosphere(1, '#7dd3fc', 38);
@@ -864,11 +867,54 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
     const ray = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 28), rayMat);
     ray.position.set(rx, ry, rz);
     ray.rotation.set(0.18, 0.35, rzAng);
-    scene.add(ray);
+    worldRoot.add(ray);
   });
 
+  let disposed = false;
   return {
     terrainHeight,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      const geos = new Set();
+      const mats = new Set();
+      const texs = new Set([brazierHaloTex, roadTex]);
+      for (const pack of Object.values(bannerTexCache)) {
+        if (pack.w) texs.add(pack.w);
+        if (pack.b) texs.add(pack.b);
+      }
+      worldRoot.traverse((obj) => {
+        if (obj.geometry) geos.add(obj.geometry);
+        if (!obj.material) return;
+        const mList = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mList) {
+          if (!m) continue;
+          mats.add(m);
+          if (m.map) texs.add(m.map);
+        }
+      });
+      for (const g of geos) g?.dispose?.();
+      for (const m of mats) m?.dispose?.();
+      for (const t of texs) t?.dispose?.();
+      scene.remove(worldRoot);
+      if (scene.fog) scene.fog = null;
+    },
+    setBoardTheme(themeKey = 'steppe-royal') {
+      const isDunes = themeKey === 'obsidian-dunes';
+      skyMat.uniforms.topColor.value.set(isDunes ? '#0b1433' : '#275fa3');
+      skyMat.uniforms.midColor.value.set(isDunes ? '#263868' : '#649bc7');
+      skyMat.uniforms.horizonColor.value.set(isDunes ? '#8b5e3c' : '#e3cda4');
+      skyMat.uniforms.sunColor.value.set(isDunes ? '#fde68a' : '#ffe7a8');
+      if (scene.fog) {
+        scene.fog.color.set(isDunes ? '#1b2642' : '#c8e4fb');
+      }
+      terrainMat.color.set(isDunes ? '#a9845a' : '#d8e3d2');
+      grassMesh.visible = !isDunes;
+      flowers.visible = !isDunes;
+      apron.material.color.set(isDunes ? '#4a3d38' : '#b4a588');
+      roadMat.color.set(isDunes ? '#8d7154' : '#ffffff');
+      pollenUniforms.uColor.value.set(isDunes ? '#fbbf24' : '#fff2a6');
+    },
     setPalette(mode = 'colorblind') {
       const pack = bannerTexCache[mode] || bannerTexCache.colorblind;
       for (const b of animatables.banners) {
