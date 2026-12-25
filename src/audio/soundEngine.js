@@ -305,5 +305,44 @@ export class SoundEngine {
       osc.stop(t + 0.48);
     });
   }
+
+  playBattleStartDrum() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Double booming Taiko war-drum hit + rising heroic brass fifth!
+    [0.0, 0.24, 0.92].forEach((off, idx) => {
+      const t = now + off;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 2 ? 125 : 108, t);
+      osc.frequency.exponentialRampToValueAtTime(idx === 2 ? 42 : 46, t + 0.28);
+      gain.gain.setValueAtTime(idx === 2 ? 0.24 : 0.16, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+    // Heroic royal horn chord (D3 - A3 - D4) right as King & Queen deploy!
+    [146.83, 220.0, 293.66].forEach((freq, i) => {
+      const t = now + 0.94 + i * 0.04;
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(750, t);
+      lp.frequency.exponentialRampToValueAtTime(1400, t + 0.18);
+      lp.frequency.exponentialRampToValueAtTime(520, t + 1.0);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.065, t + 0.10);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
+      osc.connect(lp).connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.2);
+    });
+  }
 }
 

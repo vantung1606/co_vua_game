@@ -117,6 +117,7 @@ let gameStarted = false;
 let titleOrbitAngle = 0.35;
 let pendingFlipTimer = null;
 let battleMoodActive = false;
+let openingIntro = null; // { elapsed, total, items, hoofPlayed, royalPlayed }
 
 // Chess & Game State
 const rules = new ChessRules();
@@ -736,6 +737,7 @@ function updateHoverFromPendingPointer() {
 renderer.domElement.addEventListener('pointerdown', (e) => {
   downPos = { x: e.clientX, y: e.clientY };
   sound.ensureContext();
+  if (openingIntro) finishOpeningIntro();
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
@@ -993,6 +995,7 @@ function hydrateOnlineRoomState(room, color) {
     closeWaitingModal();
     if (room.status === 'playing') {
       showToast(`Vào trận! Bạn cầm quân ${color === 'w' ? 'Trắng (Anh Hùng)' : 'Đen (Quân Xương)'}.`, 3200);
+      if (!room.moves || room.moves.length === 0) startOpeningIntro();
     } else if (room.status === 'finished') {
       showOnlineGameOver(room);
     }
@@ -1022,7 +1025,8 @@ const online = new OnlineClient({
       closeWaitingModal();
       renderHud();
       showToast(`Đối thủ ${myOnlineColor === 'w' ? room.blackName : room.whiteName} đã vào phòng — bắt đầu!`, 3200);
-      sound.playCheckHorn();
+      if (!room.moves || room.moves.length === 0) startOpeningIntro();
+      else sound.playCheckHorn();
     } else if (room.status === 'finished') {
       closeWaitingModal();
       if (busy) {
@@ -1188,6 +1192,143 @@ function closeDrawer() {
   document.getElementById('mobile-drawer-backdrop')?.classList.add('hidden');
 }
 
+// ---- Cinematic Opening Deployment ("Ra Quân" Entrance, Skippable!) ----
+function easeOutBackSoft(t) {
+  const c1 = 1.15;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+function finishOpeningIntro() {
+  if (!openingIntro) return;
+  for (const it of openingIntro.items) {
+    it.mesh.position.copy(it.endPos);
+    it.mesh.scale.set(1, 1, 1);
+    const f = it.mesh.userData.facing;
+    if (f) {
+      f.rotation.x = 0;
+      f.rotation.z = 0;
+      f.rotation.y = it.baseYaw;
+      f.scale.set(1, 1, 1);
+      f.position.y = 0;
+    }
+  }
+  openingIntro = null;
+  busy = false;
+  battleMoodActive = false;
+  battleBannerEl?.classList.add('hidden');
+  markShadowDirty();
+}
+
+function startOpeningIntro() {
+  if (rules.getHistory().length > 0) return;
+  finishOpeningIntro();
+  const items = [];
+  for (const [sq, mesh] of pieceMeshes.entries()) {
+    const piece = rules.getPieceAt(sq);
+    if (!piece) continue;
+    const endPos = squareToWorldPos(sq);
+    const fileIdx = sq.charCodeAt(0) - 97; // 0..7
+    const centerBias = Math.abs(fileIdx - 3.5);
+    const zSign = piece.color === 'w' ? 1 : -1;
+    // Stream out cleanly from each side's castle causeway!
+    const gateSpread = piece.type === 'p' ? 0.58 : piece.type === 'k' || piece.type === 'q' ? 0.45 : 0.72;
+    const startPos = new THREE.Vector3(endPos.x * gateSpread, 0, zSign * 11.4);
+    const isRoyal = piece.type === 'k' || piece.type === 'q';
+    const isHeavy = piece.type === 'r';
+    const isKnight = piece.type === 'n';
+    const isBishop = piece.type === 'b';
+    const delay =
+      piece.type === 'p'
+        ? 0.04 + centerBias * 0.075
+        : isRoyal
+          ? 0.88
+          : 0.42 + (3.5 - centerBias) * 0.07;
+    const dur = isRoyal ? 0.84 : isKnight ? 0.66 : isHeavy ? 0.70 : 0.60;
+    const hop = isKnight ? 1.15 : isRoyal ? 0.32 : isBishop ? 0.48 : piece.type === 'p' ? 0.36 : 0.24;
+    const baseYaw = piece.color === 'w' ? 0 : Math.PI;
+    mesh.position.copy(startPos);
+    mesh.scale.set(0.01, 0.01, 0.01);
+    items.push({ mesh, type: piece.type, color: piece.color, startPos, endPos, delay, dur, hop, baseYaw, landed: false, started: false });
+  }
+  openingIntro = { elapsed: 0, total: 2.02, items, hoofPlayed: false, royalPlayed: false };
+  busy = true;
+  if (battleBannerEl) {
+    battleBannerEl.textContent = '⚔ XUẤT QUÂN!';
+    battleBannerEl.classList.remove('hidden');
+  }
+  sound.playBattleStartDrum();
+  markShadowDirty();
+}
+
+function updateOpeningIntro(dt) {
+  if (!openingIntro) return;
+  openingIntro.elapsed += dt;
+  const eTime = openingIntro.elapsed;
+  if (!openingIntro.hoofPlayed && eTime >= 0.44) {
+    openingIntro.hoofPlayed = true;
+    sound.playHoofGallop();
+  }
+  if (!openingIntro.royalPlayed && eTime >= 0.92) {
+    openingIntro.royalPlayed = true;
+    effects.addShake(0.14);
+  }
+  for (const it of openingIntro.items) {
+    const u = (eTime - it.delay) / it.dur;
+    const facing = it.mesh.userData.facing;
+    if (u <= 0) {
+      it.mesh.position.copy(it.startPos);
+      it.mesh.scale.set(0.01, 0.01, 0.01);
+      continue;
+    }
+    if (!it.started) {
+      it.started = true;
+      it.mesh.scale.set(1, 1, 1);
+      if (it.type === 'n' || it.type === 'r' || it.type === 'k' || it.type === 'q') {
+        effects.spawnDust(it.startPos, 4, 0.35);
+      }
+    }
+    if (u >= 1) {
+      if (!it.landed) {
+        it.landed = true;
+        it.mesh.position.copy(it.endPos);
+        it.mesh.scale.set(1, 1, 1);
+        if (facing) {
+          facing.rotation.set(0, it.baseYaw, 0);
+          facing.scale.set(1, 1, 1);
+          facing.position.y = 0;
+        }
+        const palColor = it.mesh.userData.palette?.magic || (it.color === 'w' ? '#38bdf8' : '#f97316');
+        if (it.type === 'k' || it.type === 'q') {
+          effects.spawnShockwave(it.endPos, it.type === 'k' ? '#fde047' : palColor, 2.3);
+          effects.spawnSparks(it.endPos.clone().add(new THREE.Vector3(0, 0.65, 0)), it.type === 'k' ? '#fde047' : palColor, 12);
+        } else if (it.type === 'r' || it.type === 'n') {
+          effects.spawnDust(it.endPos, 6, 0.42);
+        } else if (it.type === 'b') {
+          effects.spawnSparks(it.endPos.clone().add(new THREE.Vector3(0, 0.45, 0)), palColor, 7);
+        } else {
+          effects.spawnDust(it.endPos, 3, 0.25);
+        }
+      }
+      continue;
+    }
+    const eased = 1 - Math.pow(1 - u, 3);
+    const sc = Math.min(1, easeOutBackSoft(Math.min(1, u * 3.2)));
+    it.mesh.scale.set(sc, sc, sc);
+    it.mesh.position.lerpVectors(it.startPos, it.endPos, eased);
+    const bounces = it.type === 'p' ? 3 : it.type === 'n' ? 1 : it.type === 'r' ? 2 : 1;
+    it.mesh.position.y = Math.abs(Math.sin(u * Math.PI * bounces)) * it.hop * (1 - u * 0.22);
+    if (facing) {
+      facing.rotation.x = -0.14 * (1 - u);
+      facing.rotation.z = Math.sin(u * Math.PI * bounces * 2) * (it.type === 'p' ? 0.12 : 0.06) * (1 - u);
+      facing.rotation.y = it.baseYaw;
+    }
+  }
+  if (eTime >= openingIntro.total) {
+    finishOpeningIntro();
+  }
+}
+
 // ---- UI Controls & Events ----
 function startGame() {
   sound.ensureContext();
@@ -1196,6 +1337,7 @@ function startGame() {
     return;
   }
   cancelPendingFlip();
+  finishOpeningIntro();
   camArc = null;
   onlineRoom = null;
   myOnlineColor = null;
@@ -1221,6 +1363,7 @@ function startGame() {
   renderHud();
   flipped = false;
   setCameraPreset('tactical');
+  startOpeningIntro();
 }
 
 function syncTimeButtons() {
@@ -1413,6 +1556,7 @@ document.getElementById('btn-apply-time').addEventListener('click', () => {
 
 function returnToMainMenu() {
   cancelPendingFlip();
+  finishOpeningIntro();
   closeDrawer();
   closeOnlineModal();
   closeWaitingModal();
@@ -1639,6 +1783,10 @@ document.getElementById('settings-modal').addEventListener('click', (e) => {
   if (e.target.id === 'settings-modal') closeSettings();
 });
 window.addEventListener('keydown', (e) => {
+  if (openingIntro && (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape')) {
+    finishOpeningIntro();
+    return;
+  }
   if (e.key !== 'Escape') return;
   if (settingsOpen) closeSettings();
   else if (onlineModalOpen) closeOnlineModal();
@@ -1782,7 +1930,8 @@ function animate() {
   controls.update();
   updateHoverFromPendingPointer();
 
-  // Single unified animation tick: tweens, world, board, GLB skeletons, idle & VFX!
+  // Single unified animation tick: intro, tweens, world, board, GLB skeletons, idle & VFX!
+  updateOpeningIntro(dt);
   animator.update(dt);
   steppeWorld.update(elapsed, dt);
   board3D.update(elapsed);
