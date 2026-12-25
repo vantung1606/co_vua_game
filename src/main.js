@@ -99,11 +99,13 @@ scene.add(piecesGroup);
 // Camera animation state
 let camGoalPos = null;
 let camGoalTarget = null;
+let camArc = null;
 let savedCamPos = null;
 let savedCamTarget = null;
 let orbitVictory = false;
 let gameStarted = false;
 let titleOrbitAngle = 0.35;
+let pendingFlipTimer = null;
 
 // Chess & Game State
 const rules = new ChessRules();
@@ -116,6 +118,13 @@ let busy = false;
 let showBadges = false;
 try {
   showBadges = localStorage.getItem('steppe_chess_badges') === '1';
+} catch {
+  // Ignore storage restrictions
+}
+let autoFlipPvp = true;
+try {
+  const savedAutoFlip = localStorage.getItem('steppe_chess_auto_flip');
+  if (savedAutoFlip === '0') autoFlipPvp = false;
 } catch {
   // Ignore storage restrictions
 }
@@ -210,13 +219,22 @@ const animator = new CombatAnimator({
   sound,
   glbManager,
   onCameraFocus: (pos, target) => {
+    camArc = null;
     savedCamPos = camera.position.clone();
     savedCamTarget = controls.target.clone();
     camGoalPos = pos;
     camGoalTarget = target;
   },
   onCameraRelease: () => {
-    if (savedCamPos && savedCamTarget && !orbitVictory) {
+    camArc = null;
+    const willAutoFlip =
+      gameMode === 'pvp' &&
+      autoFlipPvp &&
+      !orbitVictory &&
+      !rules.isGameOver() &&
+      !timeoutWinner &&
+      flipped !== (rules.getTurn() === 'b');
+    if (savedCamPos && savedCamTarget && !orbitVictory && !willAutoFlip) {
       camGoalPos = savedCamPos;
       camGoalTarget = savedCamTarget;
     }
@@ -354,17 +372,92 @@ function showGameOver() {
   document.getElementById('gameover-modal').classList.remove('hidden');
 }
 
+function cancelPendingFlip() {
+  if (pendingFlipTimer) {
+    clearTimeout(pendingFlipTimer);
+    pendingFlipTimer = null;
+  }
+}
+
+function setAutoFlipPvp(enabled) {
+  autoFlipPvp = Boolean(enabled);
+  try {
+    localStorage.setItem('steppe_chess_auto_flip', autoFlipPvp ? '1' : '0');
+  } catch {
+    // Ignore storage restrictions
+  }
+  const btn = document.getElementById('btn-auto-flip');
+  if (btn) {
+    btn.textContent = autoFlipPvp ? 'Bật' : 'Tắt';
+    btn.classList.toggle('active', autoFlipPvp);
+  }
+  if (autoFlipPvp) {
+    syncAutoFlipForTurn(0);
+  } else {
+    cancelPendingFlip();
+  }
+}
+
+function syncAutoFlipForTurn(delayMs = 240) {
+  cancelPendingFlip();
+  if (gameMode !== 'pvp' || !autoFlipPvp || !gameStarted || rules.isGameOver() || timeoutWinner) return;
+  const targetTurn = rules.getTurn();
+  const needFlip = targetTurn === 'b';
+  if (flipped === needFlip) return;
+  if (delayMs <= 0) {
+    flipped = needFlip;
+    setCameraPreset(cameraPreset);
+    return;
+  }
+  pendingFlipTimer = setTimeout(() => {
+    pendingFlipTimer = null;
+    if (gameMode !== 'pvp' || !autoFlipPvp || !gameStarted || busy || rules.isGameOver() || timeoutWinner) return;
+    if (rules.getTurn() !== targetTurn) return;
+    flipped = targetTurn === 'b';
+    setCameraPreset(cameraPreset);
+  }, delayMs);
+}
+
 function setCameraPreset(preset) {
   orbitVictory = false;
   cameraPreset = preset;
   const side = flipped ? -1 : 1;
-  if (preset === 'top') {
-    camGoalPos = new THREE.Vector3(0, 20.5, side * 1.4);
-    camGoalTarget = new THREE.Vector3(0, 0, 0);
+  const goalPos =
+    preset === 'top'
+      ? new THREE.Vector3(0, 20.5, side * 1.4)
+      : new THREE.Vector3(0, 7.6, side * 14.8);
+  const goalTarget =
+    preset === 'top'
+      ? new THREE.Vector3(0, 0, 0)
+      : new THREE.Vector3(0, 0.6, 0);
+
+  // Orbit spherically around the board when flipping sides (avoids diving through pieces!)
+  const s0 = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  const s1 = new THREE.Spherical().setFromVector3(goalPos.clone().sub(goalTarget));
+  let dTheta = s1.theta - s0.theta;
+  while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+  while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+  if (gameStarted && Math.abs(dTheta) > Math.PI * 0.45) {
+    camGoalPos = null;
+    camGoalTarget = null;
+    camArc = {
+      t: 0,
+      dur: 0.72,
+      r0: s0.radius,
+      r1: s1.radius,
+      phi0: s0.phi,
+      phi1: s1.phi,
+      theta0: s0.theta,
+      dTheta: Math.abs(Math.abs(dTheta) - Math.PI) < 0.05 ? Math.PI : dTheta,
+      target0: controls.target.clone(),
+      target1: goalTarget.clone(),
+    };
   } else {
-    camGoalPos = new THREE.Vector3(0, 7.6, side * 14.8);
-    camGoalTarget = new THREE.Vector3(0, 0.6, 0);
+    camArc = null;
+    camGoalPos = goalPos;
+    camGoalTarget = goalTarget;
   }
+
   const toggleBtn = document.getElementById('btn-cam-toggle');
   if (toggleBtn) {
     toggleBtn.innerHTML = preset === 'top' ? '🎥 <span>Chiến thuật</span>' : '🗺 <span>Trên cao</span>';
@@ -490,6 +583,11 @@ async function executeMove(from, to, promotion = 'q') {
 
   busy = false;
 
+  // In 2-player local mode, smoothly rotate board to face the next player's side!
+  if (gameMode === 'pvp' && !rules.isGameOver() && !timeoutWinner) {
+    syncAutoFlipForTurn(240);
+  }
+
   // Trigger AI turn when playing vs AI
   if (gameMode === 'ai' && rules.getTurn() === 'b' && !rules.isGameOver() && !timeoutWinner) {
     setTimeout(async () => {
@@ -566,6 +664,8 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 // ---- UI Controls & Events ----
 function startGame() {
   sound.ensureContext();
+  cancelPendingFlip();
+  camArc = null;
   gameStarted = true;
   orbitVictory = false;
   closeSettings();
@@ -710,6 +810,7 @@ applyPalette(paletteMode);
 syncTimeButtons();
 updateClockUi(true);
 setBadgesVisible(showBadges);
+setAutoFlipPvp(autoFlipPvp);
 
 document.querySelectorAll('[data-speed]').forEach((btn) => {
   btn.addEventListener('click', () => applySpeed(btn.dataset.speed));
@@ -752,6 +853,8 @@ document.getElementById('btn-start').addEventListener('click', startGame);
 document.getElementById('btn-restart').addEventListener('click', startGame);
 document.getElementById('btn-go-replay').addEventListener('click', startGame);
 document.getElementById('btn-go-menu').addEventListener('click', () => {
+  cancelPendingFlip();
+  camArc = null;
   gameStarted = false;
   orbitVictory = false;
   document.getElementById('gameover-modal').classList.add('hidden');
@@ -799,6 +902,7 @@ document.getElementById('btn-undo').addEventListener('click', () => {
   spawnPiecesFromBoard();
   renderHud();
   updateClockUi(true);
+  syncAutoFlipForTurn(0);
 });
 
 document.getElementById('btn-cam-toggle').addEventListener('click', () => {
@@ -807,8 +911,13 @@ document.getElementById('btn-cam-toggle').addEventListener('click', () => {
 document.getElementById('btn-cam-tactical').addEventListener('click', () => setCameraPreset('tactical'));
 document.getElementById('btn-cam-top').addEventListener('click', () => setCameraPreset('top'));
 document.getElementById('btn-flip').addEventListener('click', () => {
+  cancelPendingFlip();
   flipped = !flipped;
   setCameraPreset(cameraPreset);
+});
+
+document.getElementById('btn-auto-flip').addEventListener('click', () => {
+  setAutoFlipPvp(!autoFlipPvp);
 });
 
 document.getElementById('btn-settings').addEventListener('click', openSettings);
@@ -885,6 +994,17 @@ function animate() {
       camGoalTarget.z + Math.cos(titleOrbitAngle) * 6.8
     );
     controls.target.lerp(camGoalTarget, dt * 3);
+  } else if (camArc) {
+    camArc.t = Math.min(1, camArc.t + dt / camArc.dur);
+    const e = camArc.t < 0.5 ? 4 * camArc.t * camArc.t * camArc.t : 1 - Math.pow(-2 * camArc.t + 2, 3) / 2;
+    const sph = new THREE.Spherical(
+      THREE.MathUtils.lerp(camArc.r0, camArc.r1, e),
+      THREE.MathUtils.lerp(camArc.phi0, camArc.phi1, e),
+      camArc.theta0 + camArc.dTheta * e
+    );
+    controls.target.lerpVectors(camArc.target0, camArc.target1, e);
+    camera.position.setFromSpherical(sph).add(controls.target);
+    if (camArc.t >= 1) camArc = null;
   } else if (camGoalPos && camGoalTarget) {
     camera.position.lerp(camGoalPos, Math.min(1, dt * 4.8));
     controls.target.lerp(camGoalTarget, Math.min(1, dt * 5.2));
@@ -932,6 +1052,8 @@ function animate() {
 // Cancel camera preset glide on user drag
 controls.addEventListener('start', () => {
   if (gameStarted && !busy) {
+    cancelPendingFlip();
+    camArc = null;
     camGoalPos = null;
     camGoalTarget = null;
   }
