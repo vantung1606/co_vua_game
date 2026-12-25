@@ -59,11 +59,12 @@ export function resetWarriorPose(piece) {
 
 export function updateWarriorIdle(piece, time) {
   if (piece.userData.fallen) return;
-  // Gently spin & float the royal Queen halo so BOTH Queens shimmer unmistakably!
+  // Gently spin & float the royal Queen halo around its measured anchor Y!
   if (piece.userData.queenHalo) {
     const h = piece.userData.queenHalo;
     h.rotation.z = time * 0.85 + piece.userData.phase;
-    h.position.y = (piece.userData.type === 'q' ? 1.16 : 1.0) + Math.sin(time * 2.2 + piece.userData.phase) * 0.05;
+    const baseY = h.userData.baseY ?? 1.25;
+    h.position.y = baseY + Math.sin(time * 2.2 + piece.userData.phase) * 0.04;
   }
   if (piece.userData.animating) return;
   const { rig, type, phase, isGlb, hasRiggedClips, facing } = piece.userData;

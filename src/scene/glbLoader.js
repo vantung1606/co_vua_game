@@ -631,17 +631,27 @@ function addQueenTiara(model, color, yOff = 0.96, scale = 1.0, paletteCfg = PALE
   head.add(g);
 }
 
-/** Graceful floating Queen Royal Halo framing her shoulders so BOTH Queens stand out unmistakably across the board! */
-function addQueenRoyalHalo(facing, color, targetH, paletteCfg = PALETTE_CONFIGS.colorblind, matRefs = null) {
+/** Graceful floating Queen Royal Halo centered cleanly behind her head (zero clipping, distinct from King's crown!). */
+function addQueenRoyalHalo(facing, model, color, targetH, paletteCfg = PALETTE_CONFIGS.colorblind, matRefs = null) {
   const fCfg = paletteCfg[color];
+  facing.updateMatrixWorld(true);
+  const headObj = model.getObjectByName('head');
+  const headLocal = new THREE.Vector3(0, targetH * 0.68, 0);
+  if (headObj) {
+    headObj.getWorldPosition(headLocal);
+    facing.worldToLocal(headLocal);
+  }
+
   const haloWrap = new THREE.Group();
-  // In `facing` local space, -Z is forward, so +Z frames gracefully BEHIND her shoulders!
-  haloWrap.position.set(0, targetH * 0.58, 0.42);
+  // Centered on her exact spine X, slightly above eye-line, pushed cleanly behind her skull & cape (+Z in facing space!)
+  const baseY = headLocal.y + 0.08;
+  haloWrap.position.set(headLocal.x, baseY, headLocal.z + 0.54);
+  haloWrap.userData.baseY = baseY;
 
   const ringMat = new THREE.MeshStandardMaterial({
     color: fCfg.gem,
     emissive: fCfg.gem,
-    emissiveIntensity: 1.35,
+    emissiveIntensity: 1.25,
     metalness: 0.72,
     roughness: 0.2,
     transparent: true,
@@ -652,22 +662,23 @@ function addQueenRoyalHalo(facing, color, targetH, paletteCfg = PALETTE_CONFIGS.
     metalness: 0.85,
     roughness: 0.22,
     emissive: color === 'w' ? '#7a5200' : '#4a1b00',
-    emissiveIntensity: 0.32,
+    emissiveIntensity: 0.30,
   });
   if (matRefs) {
     matRefs[color].gem.push(ringMat);
     matRefs[color].trim.push(outerMat);
   }
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 8, 32), outerMat);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.028, 8, 36), outerMat);
   haloWrap.add(ring);
-  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.018, 6, 28), ringMat);
+  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.015, 6, 32), ringMat);
   haloWrap.add(innerRing);
 
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const star = new THREE.Mesh(new THREE.OctahedronGeometry(i % 2 === 0 ? 0.072 : 0.048, 0), i % 2 === 0 ? ringMat : outerMat);
-    star.position.set(Math.cos(a) * 0.50, Math.sin(a) * 0.50, 0);
+  // 4 clean tiny star points around the outer rim (never crosses inside her hair/head!)
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.056, 0), i % 2 === 0 ? ringMat : outerMat);
+    star.position.set(Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0);
     haloWrap.add(star);
   }
 
@@ -1062,7 +1073,6 @@ export class GlbPieceManager {
         });
       } else if (type === 'q') {
         res = this.buildAdventurer('Rogue', 'Rogue', {
-          queenTiara: true,
           idleNames: ['Idle'],
           moveNames: ['Running_B', 'Walking_A'],
           attackNames: ['Dualwield_Melee_Attack_Slice', 'Dualwield_Melee_Attack_Chop'],
@@ -1108,7 +1118,6 @@ export class GlbPieceManager {
         });
       } else if (type === 'q') {
         res = this.buildSkeletonWarrior('Skeleton_Rogue', {
-          queenTiara: true,
           rightWeapon: 'Skeleton_Blade',
           leftWeapon: 'Skeleton_Blade',
           idleNames: ['Idle_Combat', 'Idle'],
@@ -1138,14 +1147,33 @@ export class GlbPieceManager {
     // Face forward cleanly (White marches toward -Z, Black toward +Z)
     model.rotation.y = Math.PI;
 
-    const box = new THREE.Box3().setFromObject(model);
+    // Compute bounding box using ONLY visible meshes (prevents hidden crossbows/weapons shifting models off-center!)
+    const computeVisibleBox = (obj) => {
+      obj.updateMatrixWorld(true);
+      const out = new THREE.Box3();
+      const tmp = new THREE.Box3();
+      obj.traverse((c) => {
+        if (!c.isMesh || !c.geometry) return;
+        let cur = c;
+        while (cur) {
+          if (cur.visible === false) return;
+          cur = cur.parent;
+        }
+        tmp.setFromObject(c);
+        if (!tmp.isEmpty()) out.union(tmp);
+      });
+      if (out.isEmpty()) out.setFromObject(obj);
+      return out;
+    };
+
+    const box = computeVisibleBox(model);
     const size = new THREE.Vector3();
     box.getSize(size);
     const targetH = TARGET_HEIGHT[type] || 1.72;
     const scale = size.y > 0.001 ? targetH / size.y : 1;
     model.scale.setScalar(scale);
 
-    const scaledBox = new THREE.Box3().setFromObject(model);
+    const scaledBox = computeVisibleBox(model);
     const center = new THREE.Vector3();
     scaledBox.getCenter(center);
     model.position.x -= center.x;
@@ -1154,8 +1182,8 @@ export class GlbPieceManager {
 
     facing.add(model);
 
-    // Floating rotating royal halo framing BOTH Queens unmistakably!
-    const queenHalo = type === 'q' ? addQueenRoyalHalo(facing, color, targetH, PALETTE_CONFIGS[this.palette], this.accentMats) : null;
+    // Floating rotating royal halo centered behind BOTH Queens (no crown — crown stays exclusive to Kings!)
+    const queenHalo = type === 'q' ? addQueenRoyalHalo(facing, model, color, targetH, PALETTE_CONFIGS[this.palette], this.accentMats) : null;
 
     // Optional high-contrast shape-coded badge sprite (● White/Blue vs ◆ Dark/Orange)
     const badgeMat = new THREE.SpriteMaterial({
