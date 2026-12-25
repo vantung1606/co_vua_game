@@ -81,6 +81,18 @@ test('resolvePgSslConfig defaults to strict TLS verification', () => {
   assert.deepEqual(resolvePgSslConfig({ DATABASE_SSL_REJECT_UNAUTHORIZED: 'false' }), {
     rejectUnauthorized: false,
   });
+  assert.equal(
+    resolvePgSslConfig({ DATABASE_URL: 'postgres://u:p@postgres.railway.internal:5432/railway' }),
+    false
+  );
+  assert.deepEqual(
+    resolvePgSslConfig({ DATABASE_URL: 'postgres://u:p@metro.proxy.rlwy.net:12345/railway' }),
+    { rejectUnauthorized: false }
+  );
+  assert.deepEqual(
+    resolvePgSslConfig({ DATABASE_URL: 'postgres://u:p@db.example.com:5432/app' }),
+    { rejectUnauthorized: true }
+  );
 });
 
 test('migration runner executes pending migrations sequentially and rolls back on error', async () => {

@@ -26,11 +26,11 @@ jobs:
       - name: Validate 3D asset manifest & budgets
         run: npm run validate:assets
 
-      - name: Run unit & integration tests
-        run: npm test
-
       - name: Build production frontend
         run: npm run build
+
+      - name: Run unit & integration tests
+        run: npm test
 
       - name: Security dependency audit
         run: npm audit --audit-level=high

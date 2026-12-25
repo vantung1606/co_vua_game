@@ -42,6 +42,23 @@ export function resolvePgSslConfig(env = process.env) {
     console.warn('[DB] TLS certificate verification disabled via DATABASE_SSL_REJECT_UNAUTHORIZED=false');
     return { rejectUnauthorized: false };
   }
+  if (env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true') {
+    return { rejectUnauthorized: true };
+  }
+  if (env.DATABASE_URL) {
+    try {
+      const host = new URL(env.DATABASE_URL).hostname.toLowerCase();
+      if (host.endsWith('.railway.internal')) {
+        return false;
+      }
+      if (host.endsWith('.rlwy.net') || host.endsWith('.railway.app')) {
+        console.warn('[DB] Railway managed proxy detected — using TLS with rejectUnauthorized: false (set DATABASE_CA_CERT to enforce verification).');
+        return { rejectUnauthorized: false };
+      }
+    } catch {
+      // Fall through to strict default
+    }
+  }
   return { rejectUnauthorized: true };
 }
 
