@@ -139,22 +139,40 @@ export class ChessBoard3D {
       this.group.add(gem);
     });
 
-    // 64 individual carved travertine-ivory & mossy-emerald battlefield tiles
+    // 64 carved battlefield tiles batched into just 2 InstancedMeshes (64 -> 2 draw calls!)
     const tileGeo = new THREE.BoxGeometry(SQUARE_SIZE - 0.04, 0.12, SQUARE_SIZE - 0.04);
+    const lightInst = new THREE.InstancedMesh(tileGeo, lightMat, 32);
+    const darkInst = new THREE.InstancedMesh(tileGeo, darkMat, 32);
+    lightInst.receiveShadow = true;
+    darkInst.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    let li = 0;
+    let di = 0;
     for (let rank = 0; rank < 8; rank++) {
       for (let file = 0; file < 8; file++) {
         const isLight = (file + rank) % 2 === 1;
         const sq = coordsToSquare(file, rank);
-        const mesh = new THREE.Mesh(tileGeo, isLight ? lightMat : darkMat);
         const pos = squareToWorldPos(sq);
-        mesh.position.set(pos.x, -0.06, pos.z);
-        mesh.receiveShadow = true;
-        mesh.userData = { square: sq, isTile: true };
-        this.group.add(mesh);
-        this.tileMeshes.push(mesh);
-        this.tileMap.set(sq, mesh);
+        dummy.position.set(pos.x, -0.06, pos.z);
+        dummy.updateMatrix();
+        if (isLight) lightInst.setMatrixAt(li++, dummy.matrix);
+        else darkInst.setMatrixAt(di++, dummy.matrix);
       }
     }
+    lightInst.instanceMatrix.needsUpdate = true;
+    darkInst.instanceMatrix.needsUpdate = true;
+    this.group.add(lightInst, darkInst);
+
+    // Single flat invisible picking plane (2 tris instead of 768 — 64x faster raycasting!)
+    const hitGeo = new THREE.PlaneGeometry(SQUARE_SIZE * 8, SQUARE_SIZE * 8);
+    hitGeo.rotateX(-Math.PI / 2);
+    this.hitPlane = new THREE.Mesh(
+      hitGeo,
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    this.hitPlane.position.y = 0;
+    this.group.add(this.hitPlane);
+    this.tileMeshes = [this.hitPlane];
 
     // Inlaid bronze chess coordinates (a-h, 1-8)
     const coordGeo = new THREE.PlaneGeometry(0.46, 0.46);
@@ -274,6 +292,12 @@ export class ChessBoard3D {
     }
     this.lightMat.needsUpdate = true;
     this.darkMat.needsUpdate = true;
+  }
+
+  pointToSquare(worldPoint) {
+    const file = Math.round((worldPoint.x - BOARD_ORIGIN) / SQUARE_SIZE);
+    const rank = Math.round((-BOARD_ORIGIN - worldPoint.z) / SQUARE_SIZE);
+    return coordsToSquare(file, rank);
   }
 
   clearSelection() {

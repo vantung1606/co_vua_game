@@ -759,11 +759,10 @@ export class GlbPieceManager {
     this.loader = new GLTFLoader();
     this.cache = new Map();
     this.mixers = new Set();
-    this.mixerPhase = new Map(); // mixer -> 0 | 1 (staggered idle skinning!)
+    this.mixerPhase = new Map(); // mixer -> 0 | 1 | 2 (3-way staggered idle skinning!)
     this.priorityMixers = new Set(); // animating/dueling pieces always update at full 60Hz!
-    this.accumOdd = 0;
-    this.accumEven = 0;
-    this.frameToggle = 0;
+    this.accum = [0, 0, 0];
+    this.frameSlot = 0;
     this.nextGroup = 0;
 
     this.palette = 'colorblind';
@@ -921,7 +920,7 @@ export class GlbPieceManager {
     }
     if (actions.idle) actions.idle.play();
     this.mixers.add(mixer);
-    this.mixerPhase.set(mixer, this.nextGroup++ & 1);
+    this.mixerPhase.set(mixer, this.nextGroup++ % 3);
     return { mixer, actions };
   }
 
@@ -1270,22 +1269,22 @@ export class GlbPieceManager {
   }
 
   /**
-   * Staggered CPU skinning update:
+   * 3-way staggered CPU skinning update:
    * - Active/combat/moving pieces always tick at full 60Hz
-   * - Standing idle pieces alternate 30Hz (halves CPU bone-matrix cost with zero visual lag!)
+   * - Standing idle pieces cycle across 3 buckets (~20Hz each — cuts idle bone math by 67%!)
    */
   update(dt, throttle = true) {
     if (!throttle) {
       for (const m of this.mixers) m.update(dt);
       return;
     }
-    this.frameToggle ^= 1;
-    this.accumEven += dt;
-    this.accumOdd += dt;
-    const runGroup = this.frameToggle;
-    const grpDt = runGroup === 0 ? this.accumEven : this.accumOdd;
-    if (runGroup === 0) this.accumEven = 0;
-    else this.accumOdd = 0;
+    this.frameSlot = (this.frameSlot + 1) % 3;
+    this.accum[0] += dt;
+    this.accum[1] += dt;
+    this.accum[2] += dt;
+    const runGroup = this.frameSlot;
+    const grpDt = this.accum[runGroup];
+    this.accum[runGroup] = 0;
 
     for (const m of this.mixers) {
       if (this.priorityMixers.has(m)) {

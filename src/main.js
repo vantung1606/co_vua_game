@@ -18,7 +18,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 340);
 camera.position.set(0, 7.6, 14.8);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 renderer.shadowMap.enabled = true;
@@ -90,6 +90,7 @@ controls.target.set(0, 0.4, 0);
 
 // Smart shadow refresh helper (avoids re-rendering 1024x1024 shadow map 60x/s while board sits idle!)
 let shadowIdleTimer = 0;
+let shadowMoveToggle = 0;
 function markShadowDirty() {
   if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
 }
@@ -610,33 +611,32 @@ async function executeMove(from, to, promotion = 'q') {
   }
 }
 
-// ---- Precision Tile-First Raycasting (Zero tall-piece misclicks + crisp hover frame!) ----
+// ---- Ultra-fast Single-Quad Picking (1 hit plane, pointermove throttled to 1/frame!) ----
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let downPos = { x: 0, y: 0 };
+let pointerDirty = false;
+let pendingPointerX = 0;
+let pendingPointerY = 0;
 
 function getTileSquareAtClient(clientX, clientY) {
   const rect = renderer.domElement.getBoundingClientRect();
   pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
-  // Raycast ONLY the 64 flat board tiles so tall models never hijack adjacent squares!
-  const hits = raycaster.intersectObjects(board3D.tileMeshes, false);
-  return hits.length > 0 ? hits[0].object.userData?.square || null : null;
+  const hits = raycaster.intersectObject(board3D.hitPlane, false);
+  return hits.length > 0 ? board3D.pointToSquare(hits[0].point) : null;
 }
 
-renderer.domElement.addEventListener('pointerdown', (e) => {
-  downPos = { x: e.clientX, y: e.clientY };
-  sound.ensureContext();
-});
-
-renderer.domElement.addEventListener('pointermove', (e) => {
+function updateHoverFromPendingPointer() {
+  if (!pointerDirty) return;
+  pointerDirty = false;
   if (!gameStarted || busy || settingsOpen || rules.isGameOver() || timeoutWinner) {
     board3D.setHoverSquare(null);
     renderer.domElement.style.cursor = 'default';
     return;
   }
-  const sq = getTileSquareAtClient(e.clientX, e.clientY);
+  const sq = getTileSquareAtClient(pendingPointerX, pendingPointerY);
   if (!sq) {
     board3D.setHoverSquare(null);
     renderer.domElement.style.cursor = 'grab';
@@ -652,9 +652,21 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     board3D.setHoverSquare(sq, canPick ? 'piece' : 'normal');
     renderer.domElement.style.cursor = canPick ? 'pointer' : 'grab';
   }
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downPos = { x: e.clientX, y: e.clientY };
+  sound.ensureContext();
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  pendingPointerX = e.clientX;
+  pendingPointerY = e.clientY;
+  pointerDirty = true;
 });
 
 renderer.domElement.addEventListener('pointerleave', () => {
+  pointerDirty = false;
   board3D.setHoverSquare(null);
 });
 
@@ -1069,6 +1081,7 @@ function animate() {
 
   // Stop auto-transition if user manually grabs camera
   controls.update();
+  updateHoverFromPendingPointer();
 
   // Single unified animation tick: tweens, world, board, GLB skeletons, idle & VFX!
   animator.update(dt);
@@ -1089,11 +1102,12 @@ function animate() {
     camera.position.y += (Math.random() - 0.5) * s * 0.65;
   }
 
-  // Smart Shadow Cache: full-rate only during moves/duels; calm ~1Hz refresh while idle!
+  // Smart Shadow Cache: every 2nd frame during moves/duels (halves shadow cost!); calm 1Hz while idle!
   if (renderer.shadowMap.enabled) {
     if (busy || animator.activeTweens.length > 0) {
       shadowIdleTimer = 0;
-      renderer.shadowMap.needsUpdate = true;
+      shadowMoveToggle ^= 1;
+      if (shadowMoveToggle === 0) renderer.shadowMap.needsUpdate = true;
     } else {
       shadowIdleTimer += dt;
       if (shadowIdleTimer >= 1.0) {
