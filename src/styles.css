@@ -64,7 +64,7 @@ body {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 48%, rgba(0, 0, 0, 0) 54%, rgba(8, 12, 18, 0.28) 100%);
+  background: radial-gradient(ellipse at 50% 48%, rgba(0, 0, 0, 0) 64%, rgba(8, 12, 18, 0.12) 100%);
 }
 
 .hidden {
@@ -80,8 +80,8 @@ body {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: radial-gradient(circle at 50% 42%, rgba(28, 48, 30, 0.14), rgba(14, 24, 16, 0.48));
-  backdrop-filter: blur(2.5px);
+  background: radial-gradient(circle at 50% 42%, rgba(28, 48, 30, 0.10), rgba(14, 24, 16, 0.38));
+  backdrop-filter: blur(1px);
 }
 
 .start-card {

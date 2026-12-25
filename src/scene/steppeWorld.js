@@ -146,7 +146,8 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
   });
   scene.add(new THREE.Mesh(skyGeo, skyMat));
   // Soft atmospheric horizon haze (balanced & airy, zero whiteout!)
-  scene.fog = new THREE.FogExp2('#bdd6d9', 0.0072);
+  // Linear distant-only horizon haze: 0% fog across the entire chessboard, armies & castles (0–42m)!
+  scene.fog = new THREE.Fog('#c8e4fb', 42, 165);
 
   // --- Vast Lush Emerald Valley Terrain (optimized 84x84 mesh — 58% fewer tris, identical curves!) ---
   const terrainGeo = new THREE.PlaneGeometry(310, 310, 84, 84);

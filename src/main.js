@@ -21,13 +21,13 @@ camera.position.set(0, 7.6, 14.8);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.90;
+renderer.toneMappingExposure = 0.96;
 root.appendChild(renderer.domElement);
 
 // Build real-time PBR outdoor sky/meadow IBL environment map harmonized with KayKit vibrant fantasy meadow!
@@ -57,11 +57,11 @@ envScene.add(envSun);
 scene.environment = pmrem.fromScene(envScene, 0.04).texture;
 pmrem.dispose();
 
-// Balanced cozy golden-afternoon lighting (rich colors, deep shadows, zero midday glare!)
-const hemiLight = new THREE.HemisphereLight('#9cc6e6', '#2c4b34', 0.60);
+// Crisp high-clarity golden-daylight lighting (zero milky haze, razor-sharp figure/board contrast!)
+const hemiLight = new THREE.HemisphereLight('#b2d6f4', '#2e4d31', 0.48);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight('#ffe5be', 1.56);
+const sunLight = new THREE.DirectionalLight('#ffeed2', 1.82);
 sunLight.position.set(16, 22, 12);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
@@ -72,10 +72,10 @@ sunLight.shadow.camera.left = -shadowBound;
 sunLight.shadow.camera.right = shadowBound;
 sunLight.shadow.camera.top = shadowBound;
 sunLight.shadow.camera.bottom = -shadowBound;
-sunLight.shadow.bias = -0.0007;
+sunLight.shadow.bias = -0.00045;
 scene.add(sunLight);
 
-const rimLight = new THREE.DirectionalLight('#7cb8ed', 0.46);
+const rimLight = new THREE.DirectionalLight('#7ec2f4', 0.42);
 rimLight.position.set(-14, 12, -16);
 scene.add(rimLight);
 
@@ -1429,9 +1429,9 @@ function applySpeed(mode) {
 
 const QUALITY_ORDER = ['smooth', 'balanced', 'high'];
 const QUALITY_PRESETS = {
-  smooth: { label: 'Mượt', maxDpr: 1.0, minDpr: 0.75, shadows: false, shadowSize: 512, soft: false, throttle: true },
-  balanced: { label: 'Cân bằng', maxDpr: 1.25, minDpr: 0.88, shadows: true, shadowSize: 1024, soft: false, throttle: true },
-  high: { label: 'Cao', maxDpr: 1.75, minDpr: 1.15, shadows: true, shadowSize: 2048, soft: true, throttle: false },
+  smooth: { label: 'Mượt', maxDpr: 1.0, minDpr: 0.85, shadows: false, shadowSize: 512, soft: false, throttle: true },
+  balanced: { label: 'Cân bằng', maxDpr: 1.5, minDpr: 1.0, shadows: true, shadowSize: 1024, soft: false, throttle: true },
+  high: { label: 'Cao', maxDpr: 2.0, minDpr: 1.35, shadows: true, shadowSize: 2048, soft: true, throttle: false },
 };
 let activeDpr = 1.0;
 let fpsWindowTime = 0;
@@ -1921,10 +1921,10 @@ function animate() {
 
   // Dramatic battle lighting dip so glowing kiếm khí blades pop cleanly across wide panoramic battlefield!
   const moodLerp = Math.min(1, dt * 8);
-  sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, battleMoodActive ? 0.78 : 1.56, moodLerp);
-  hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, battleMoodActive ? 0.34 : 0.60, moodLerp);
-  rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, battleMoodActive ? 0.86 : 0.46, moodLerp);
-  renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, battleMoodActive ? 0.82 : 0.90, moodLerp);
+  sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, battleMoodActive ? 0.82 : 1.82, moodLerp);
+  hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, battleMoodActive ? 0.30 : 0.48, moodLerp);
+  rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, battleMoodActive ? 0.88 : 0.42, moodLerp);
+  renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, battleMoodActive ? 0.84 : 0.96, moodLerp);
 
   // Stop auto-transition if user manually grabs camera
   controls.update();
