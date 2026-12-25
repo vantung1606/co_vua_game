@@ -234,6 +234,34 @@ try {
   // Ignore storage restrictions
 }
 
+function updatePieceHint(piece = null, square = null, moveCount = null) {
+  const box = document.getElementById('piece-hint');
+  if (!box) return;
+  if (!piece || !square) {
+    box.classList.add('hidden');
+    return;
+  }
+  const info = PIECE_LABELS[piece.type];
+  if (!info) {
+    box.classList.add('hidden');
+    return;
+  }
+  const isEnemy = piece.color !== rules.getTurn();
+  const symEl = document.getElementById('ph-symbol');
+  const titleEl = document.getElementById('ph-title');
+  const subEl = document.getElementById('ph-sub');
+  if (symEl) symEl.textContent = piece.color === 'w' ? info.symbolW : info.symbolB;
+  if (titleEl) titleEl.textContent = `Quân ${info.short}`;
+  if (subEl) {
+    const team = piece.color === 'w' ? 'Anh Hùng' : 'Quân Xương';
+    subEl.textContent = moveCount !== null
+      ? `${info.name} · ${square.toUpperCase()} · ${moveCount} nước`
+      : `${info.name} · ${square.toUpperCase()} (${team})`;
+  }
+  box.classList.toggle('enemy', isEnemy);
+  box.classList.remove('hidden');
+}
+
 function showToast(msg, ms = 2600) {
   const el = document.getElementById('toast');
   if (!el) return;
@@ -536,6 +564,7 @@ async function executeMove(from, to, promotion = 'q') {
   busy = true;
   selectedSquare = null;
   legalMoves = [];
+  updatePieceHint(null);
   board3D.clearSelection();
   board3D.setHint(null, null);
 
@@ -779,17 +808,25 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     return;
   }
 
-  // Otherwise select friendly warrior
+  // Otherwise select friendly warrior (or peek enemy piece name!)
   const piece = rules.getPieceAt(clickedSq);
   if (piece && piece.color === rules.getTurn()) {
     selectedSquare = clickedSq;
     legalMoves = rules.getLegalMovesFrom(clickedSq);
     board3D.showSelection(clickedSq, legalMoves);
+    updatePieceHint(piece, clickedSq, legalMoves.length);
+    sound.playSelect();
+  } else if (piece) {
+    selectedSquare = null;
+    legalMoves = [];
+    board3D.clearSelection();
+    updatePieceHint(piece, clickedSq, null);
     sound.playSelect();
   } else {
     selectedSquare = null;
     legalMoves = [];
     board3D.clearSelection();
+    updatePieceHint(null);
   }
 });
 
@@ -1428,6 +1465,7 @@ function startGame() {
   resetClocks();
   selectedSquare = null;
   legalMoves = [];
+  updatePieceHint(null);
   board3D.clearSelection();
   board3D.setHint(null, null);
   board3D.setCheckSquare(null);
@@ -1734,6 +1772,7 @@ function handleUndoAction() {
   }
   selectedSquare = null;
   legalMoves = [];
+  updatePieceHint(null);
   board3D.clearSelection();
   board3D.setHint(null, null);
   spawnPiecesFromBoard();
