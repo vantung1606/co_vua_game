@@ -11,16 +11,30 @@
     <!-- Cinematic Title Overlay -->
     <div id="start-screen" class="start-screen">
       <div class="start-card">
-        <div class="crest">⚔</div>
+        <div class="crest-wrap">
+          <div class="crest" aria-hidden="true">⚔</div>
+        </div>
+        <div class="title-kicker">Chiến Trường 3D · Luật FIDE</div>
         <h1>Cờ Vua Thảo Nguyên</h1>
-        <p class="subtitle">Chiến trường 3D · Quân cờ chiến binh người thật · Luật FIDE chuẩn</p>
+        <p class="subtitle">Quân cờ chiến binh sống động · Kiếm khí toàn cảnh</p>
+
+        <div class="menu-divider"></div>
 
         <div class="mode-group">
           <div class="mode-label">Chế độ chơi</div>
-          <div class="pill-row">
-            <button class="pill active" data-mode="ai">Đấu AI</button>
-            <button class="pill" data-mode="pvp">2 Người</button>
-            <button class="pill" data-mode="online">🌐 Online</button>
+          <div class="pill-row mode-grid">
+            <button class="pill mode-card active" data-mode="ai">
+              <span class="mode-ico">🤖</span>
+              <span>Đấu AI</span>
+            </button>
+            <button class="pill mode-card" data-mode="pvp">
+              <span class="mode-ico">👥</span>
+              <span>2 Người</span>
+            </button>
+            <button class="pill mode-card online-card-btn" data-mode="online">
+              <span class="mode-ico">🌐</span>
+              <span>Online</span>
+            </button>
           </div>
         </div>
 
@@ -35,31 +49,13 @@
 
         <div class="mode-group">
           <div class="mode-label">Thời gian mỗi bên</div>
-          <div class="pill-row wrap-row">
+          <div class="pill-row time-grid">
             <button class="pill" data-time="0">∞</button>
             <button class="pill" data-time="180">3p</button>
             <button class="pill" data-time="300">5p</button>
             <button class="pill active" data-time="600">10p</button>
             <button class="pill" data-time="900">15p</button>
             <button class="pill" data-time="1800">30p</button>
-          </div>
-        </div>
-
-        <div class="mode-group">
-          <div class="mode-label">Màu sắc quân cờ</div>
-          <div class="pill-row">
-            <button class="pill active" data-palette-start="colorblind">Xanh – Cam (Rõ nét)</button>
-            <button class="pill" data-palette-start="mono">Trắng – Đen</button>
-            <button class="pill" data-palette-start="classic">Cổ điển</button>
-          </div>
-        </div>
-
-        <div class="mode-group">
-          <div class="mode-label">Tốc độ giao chiến</div>
-          <div class="pill-row">
-            <button class="pill active" data-speed="cinematic">Điện ảnh</button>
-            <button class="pill" data-speed="fast">Nhanh</button>
-            <button class="pill" data-speed="instant">Tức thì</button>
           </div>
         </div>
 
