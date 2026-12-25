@@ -5,10 +5,30 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Chess } from 'chess.js';
 import { ChessDatabase } from './db.js';
+import {
+  createRateLimiter,
+  generatePlayerToken,
+  hashPlayerToken,
+  isOriginAllowed,
+  isValidPlayerToken,
+  makeSecureRoomCode,
+  parseAllowedOrigins,
+  parseRequestUrl,
+  resolveStaticPath,
+  safeEqualString,
+  sanitizeRoomDetail,
+  setSecurityHeaders,
+} from './security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT || 8080);
+const ALLOWED_ORIGINS = parseAllowedOrigins();
+const MAX_POST_BODY_BYTES = 8192;
+const MAX_WS_PAYLOAD_BYTES = 16384;
+const MAX_WAITING_ROOMS_PER_PLAYER = 5;
+const HEARTBEAT_INTERVAL_MS = 30000;
+const WS_REPLACED_CLOSE_CODE = 4001;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -30,17 +50,9 @@ const MIME = {
 };
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-function makeRoomCode() {
-  let out = '';
-  for (let i = 0; i < 6; i++) out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
-  return out;
-}
+const makeRoomCode = () => makeSecureRoomCode(CODE_ALPHABET, 6);
 
 const cleanName = (s, fallback = 'Kỳ thủ') => String(s || fallback).trim().slice(0, 28) || fallback;
-const cleanPlayerId = (s) => {
-  const id = String(s || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-  return id.length >= 4 ? id : `p_${Math.random().toString(36).slice(2, 12)}`;
-};
 const clampTimeSec = (v) => {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return 0;
@@ -51,6 +63,59 @@ const clampIncSec = (v) => {
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.max(0, Math.min(60, Math.floor(n)));
 };
+
+function resolvePlayerCredentials(presentedToken) {
+  if (isValidPlayerToken(presentedToken)) {
+    return {
+      playerKey: hashPlayerToken(presentedToken),
+      issuedToken: null,
+    };
+  }
+  const issuedToken = generatePlayerToken();
+  return {
+    playerKey: hashPlayerToken(issuedToken),
+    issuedToken,
+  };
+}
+
+function getClientIp(req) {
+  const xff = req.headers?.['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function countWaitingRoomsForPlayer(playerKey) {
+  let count = 0;
+  for (const room of activeRooms.values()) {
+    if (room.status === 'waiting' && safeEqualString(room.whitePlayerId, playerKey)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function sendJsonHttp(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function applyCorsHeaders(req, res) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  if (!isOriginAllowed(origin, req.headers.host, ALLOWED_ORIGINS)) {
+    return false;
+  }
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  return true;
+}
+
+const roomPostLimiter = createRateLimiter({ maxRequests: 10, windowMs: 60_000 });
+const wsMessageLimiter = createRateLimiter({ maxRequests: 20, windowMs: 1_000 });
 
 const db = new ChessDatabase();
 const activeRooms = new Map(); // code -> RoomState
@@ -213,9 +278,41 @@ async function getOrLoadRoom(code) {
   return room;
 }
 
-async function createAndJoinRoom(ws, { playerId, name, timeLimitSec, timeIncSec, visibility }) {
+function ensureWsPlayerKey(ws, presentedToken) {
+  if (ws.meta.playerKey && (!presentedToken || (isValidPlayerToken(presentedToken) && safeEqualString(hashPlayerToken(presentedToken), ws.meta.playerKey)))) {
+    return { playerKey: ws.meta.playerKey, issuedToken: null };
+  }
+  const creds = resolvePlayerCredentials(presentedToken);
+  ws.meta.playerKey = creds.playerKey;
+  return creds;
+}
+
+function replaceSeatSocket(room, seat, newWs) {
+  const prev = room.sockets[seat];
+  if (prev && prev !== newWs) {
+    if (prev.meta) {
+      prev.meta.roomCode = null;
+      prev.meta.color = null;
+    }
+    if (prev.readyState === 1 || prev.readyState === 0) {
+      try {
+        prev.close(WS_REPLACED_CLOSE_CODE, 'Phiên đã được mở lại ở kết nối khác.');
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+  room.sockets[seat] = newWs;
+}
+
+async function createAndJoinRoom(ws, { playerKey, issuedToken = null, name, timeLimitSec, timeIncSec, visibility }) {
   removeFromQueue(ws);
   detachSocketFromRoom(ws);
+
+  if (countWaitingRoomsForPlayer(playerKey) >= MAX_WAITING_ROOMS_PER_PLAYER) {
+    sendJson(ws, { type: 'error', message: 'Bạn đang có quá nhiều phòng chờ. Vui lòng hủy bớt phòng cũ.' });
+    return null;
+  }
 
   let code = makeRoomCode();
   for (let i = 0; i < 6 && (activeRooms.has(code) || (await db.getRoomWithMoves(code))); i++) {
@@ -223,19 +320,22 @@ async function createAndJoinRoom(ws, { playerId, name, timeLimitSec, timeIncSec,
   }
   const tLim = clampTimeSec(timeLimitSec);
   const tInc = clampIncSec(timeIncSec);
-  await db.upsertPlayer(playerId, name);
-  const room = createMemoryRoom({ code, visibility, timeLimitSec: tLim, timeIncSec: tInc, whitePlayerId: playerId, whiteName: name });
+  await db.upsertPlayer(playerKey, name);
+  const room = createMemoryRoom({ code, visibility, timeLimitSec: tLim, timeIncSec: tInc, whitePlayerId: playerKey, whiteName: name });
+  await db.createRoom(room);
   room.sockets.w = ws;
   activeRooms.set(code, room);
-  await db.createRoom(room);
 
+  ws.meta.playerKey = playerKey;
   ws.meta.roomCode = code;
   ws.meta.color = 'w';
-  sendJson(ws, { type: 'room_joined', color: 'w', room: serializeRoom(room) });
+  const payload = { type: 'room_joined', color: 'w', room: serializeRoom(room) };
+  if (issuedToken) payload.playerToken = issuedToken;
+  sendJson(ws, payload);
   return room;
 }
 
-async function handleJoinRoom(ws, { playerId, name, code }) {
+async function handleJoinRoom(ws, { presentedToken, playerKey: overrideKey = null, issuedToken: overrideIssued = null, name, code }) {
   removeFromQueue(ws);
   const cleanCode = String(code || '').toUpperCase().trim();
   const room = await getOrLoadRoom(cleanCode);
@@ -243,20 +343,31 @@ async function handleJoinRoom(ws, { playerId, name, code }) {
     sendJson(ws, { type: 'error', message: `Không tìm thấy phòng mã "${cleanCode}".` });
     return;
   }
-  await db.upsertPlayer(playerId, name);
-  detachSocketFromRoom(ws);
 
-  // Reconnect existing seat cleanly if playerId matches!
+  const presentedKey = overrideKey || (isValidPlayerToken(presentedToken) ? hashPlayerToken(presentedToken) : null);
   let seat = null;
-  if (room.whitePlayerId === playerId) {
+  let assignedKey = null;
+  let issuedToken = overrideIssued;
+
+  // Reconnect existing seat ONLY if the secret playerToken hash matches via timingSafeEqual
+  if (presentedKey && safeEqualString(room.whitePlayerId, presentedKey)) {
     seat = 'w';
+    assignedKey = presentedKey;
     room.whiteName = name;
-  } else if (room.blackPlayerId === playerId) {
+  } else if (presentedKey && safeEqualString(room.blackPlayerId, presentedKey)) {
     seat = 'b';
+    assignedKey = presentedKey;
     room.blackName = name;
   } else if (!room.blackPlayerId && room.status === 'waiting') {
     seat = 'b';
-    room.blackPlayerId = playerId;
+    if (presentedKey) {
+      assignedKey = presentedKey;
+    } else {
+      const creds = resolvePlayerCredentials(null);
+      assignedKey = creds.playerKey;
+      issuedToken = creds.issuedToken;
+    }
+    room.blackPlayerId = assignedKey;
     room.blackName = name;
     room.status = 'playing';
     room.lastTickAt = room.timeLimitSec > 0 ? Date.now() : null;
@@ -265,58 +376,81 @@ async function handleJoinRoom(ws, { playerId, name, code }) {
     return;
   }
 
-  room.sockets[seat] = ws;
+  await db.upsertPlayer(assignedKey, name);
+  detachSocketFromRoom(ws);
+  replaceSeatSocket(room, seat, ws);
+
+  ws.meta.playerKey = assignedKey;
   ws.meta.roomCode = room.code;
   ws.meta.color = seat;
   await db.updateRoom(room);
 
-  sendJson(ws, { type: 'room_joined', color: seat, room: serializeRoom(room) });
+  const joined = { type: 'room_joined', color: seat, room: serializeRoom(room) };
+  if (issuedToken) joined.playerToken = issuedToken;
+  sendJson(ws, joined);
   broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
 }
 
-// Periodically check active room clocks on server (authoritative timeout!)
-setInterval(async () => {
-  const now = Date.now();
-  for (const room of activeRooms.values()) {
-    if (room.status === 'playing' && room.timeLimitSec > 0) {
-      const winner = tickRoomClock(room, now);
-      if (winner) {
-        await finishRoom(room, winner, 'TIMEOUT');
+// Periodically check active room clocks on server (guarded against overlaps & DB errors)
+let clockTickBusy = false;
+const clockInterval = setInterval(async () => {
+  if (clockTickBusy) return;
+  clockTickBusy = true;
+  try {
+    const now = Date.now();
+    for (const room of activeRooms.values()) {
+      if (room.status === 'playing' && room.timeLimitSec > 0) {
+        const winner = tickRoomClock(room, now);
+        if (winner) {
+          await finishRoom(room, winner, 'TIMEOUT');
+        }
       }
     }
+    roomPostLimiter.prune(now);
+    wsMessageLimiter.prune(now);
+  } catch (err) {
+    console.error('[CLOCK TICK ERROR]', err);
+  } finally {
+    clockTickBusy = false;
   }
 }, 1000);
 
 // HTTP server serving REST API + built Vite dist/
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const pathname = url.pathname;
+  setSecurityHeaders(res);
+  const parsedReq = parseRequestUrl(req.url, req.headers.host);
+  if (!parsedReq) {
+    sendJsonHttp(res, 400, { error: 'INVALID_URL', message: 'Yêu cầu URL không hợp lệ.' });
+    return;
+  }
+  const { url, pathname } = parsedReq;
 
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  const isApi = pathname.startsWith('/api/');
+  const originOk = applyCorsHeaders(req, res);
+  if (isApi && !originOk) {
+    sendJsonHttp(res, 403, { error: 'FORBIDDEN_ORIGIN', message: 'Nguồn truy cập không được phép.' });
+    return;
+  }
   if (req.method === 'OPTIONS') {
-    res.writeHead(204);
+    res.writeHead(originOk ? 204 : 403);
     res.end();
     return;
   }
 
   try {
     if (pathname === '/api/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({
+      sendJsonHttp(res, 200, {
         ok: true,
         db: db.mode,
         roomsActive: activeRooms.size,
         matchmakingWaiting: randomQueue.length,
-      }));
+      });
       return;
     }
 
     if (pathname === '/api/rooms' && req.method === 'GET') {
       const waiting = await db.listPublicWaitingRooms();
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ rooms: waiting, db: db.mode }));
+      sendJsonHttp(res, 200, { rooms: waiting, db: db.mode });
       return;
     }
 
@@ -324,65 +458,94 @@ const server = http.createServer(async (req, res) => {
       const code = pathname.split('/')[3];
       const data = await db.getRoomWithMoves(code);
       if (!data) {
-        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: 'Room not found' }));
+        sendJsonHttp(res, 404, { error: 'ROOM_NOT_FOUND', message: 'Không tìm thấy phòng.' });
         return;
       }
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify(data));
+      sendJsonHttp(res, 200, sanitizeRoomDetail(data));
       return;
     }
 
     if (pathname === '/api/matches' && req.method === 'GET') {
       const limit = Number(url.searchParams.get('limit') || 15);
       const matches = await db.listRecentMatches(limit);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ matches, db: db.mode }));
+      sendJsonHttp(res, 200, { matches, db: db.mode });
       return;
     }
 
     if (pathname === '/api/leaderboard' && req.method === 'GET') {
       const limit = Number(url.searchParams.get('limit') || 15);
       const players = await db.getLeaderboard(limit);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ players, db: db.mode }));
+      sendJsonHttp(res, 200, { players, db: db.mode });
       return;
     }
 
     if (pathname === '/api/rooms' && req.method === 'POST') {
-      let body = '';
-      req.on('data', (c) => { body += c; if (body.length > 8192) req.destroy(); });
+      const ip = getClientIp(req);
+      if (!roomPostLimiter.allow(ip)) {
+        sendJsonHttp(res, 429, { error: 'RATE_LIMITED', message: 'Bạn tạo phòng quá nhanh, vui lòng thử lại sau.' });
+        return;
+      }
+      const chunks = [];
+      let bodyBytes = 0;
+      let rejected = false;
+      req.on('data', (chunk) => {
+        if (rejected) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        bodyBytes += buf.length;
+        if (bodyBytes > MAX_POST_BODY_BYTES) {
+          rejected = true;
+          sendJsonHttp(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Dữ liệu gửi lên quá lớn.' });
+          req.resume();
+          return;
+        }
+        chunks.push(buf);
+      });
       req.on('end', async () => {
+        if (rejected || res.writableEnded) return;
         try {
-          const data = JSON.parse(body || '{}');
-          const playerId = cleanPlayerId(data.playerId);
+          const raw = Buffer.concat(chunks).toString('utf8');
+          const data = JSON.parse(raw || '{}');
+          if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            sendJsonHttp(res, 400, { error: 'VALIDATION_ERROR', message: 'Dữ liệu yêu cầu không hợp lệ.' });
+            return;
+          }
+          const { playerKey, issuedToken } = resolvePlayerCredentials(data.playerToken);
+          if (countWaitingRoomsForPlayer(playerKey) >= MAX_WAITING_ROOMS_PER_PLAYER) {
+            sendJsonHttp(res, 429, { error: 'TOO_MANY_ROOMS', message: 'Bạn đang có quá nhiều phòng chờ.' });
+            return;
+          }
           const name = cleanName(data.name, 'Anh Hùng');
           let code = makeRoomCode();
           for (let i = 0; i < 6 && (activeRooms.has(code) || (await db.getRoomWithMoves(code))); i++) code = makeRoomCode();
-          await db.upsertPlayer(playerId, name);
+          await db.upsertPlayer(playerKey, name);
           const room = createMemoryRoom({
             code,
             visibility: data.visibility === 'public' ? 'public' : 'private',
             timeLimitSec: clampTimeSec(data.timeLimitSec),
             timeIncSec: clampIncSec(data.timeIncSec),
-            whitePlayerId: playerId,
+            whitePlayerId: playerKey,
             whiteName: name,
           });
-          activeRooms.set(code, room);
           await db.createRoom(room);
-          res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ code, room: serializeRoom(room) }));
+          activeRooms.set(code, room);
+          const resp = { code, room: serializeRoom(room) };
+          if (issuedToken) resp.playerToken = issuedToken;
+          sendJsonHttp(res, 201, resp);
         } catch (err) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: err.message }));
+          console.error('[POST /api/rooms ERROR]', err.message);
+          sendJsonHttp(res, 400, { error: 'VALIDATION_ERROR', message: 'Dữ liệu yêu cầu không hợp lệ.' });
         }
       });
       return;
     }
+
+    if (isApi) {
+      sendJsonHttp(res, 404, { error: 'RESOURCE_NOT_FOUND', message: 'Không tìm thấy endpoint.' });
+      return;
+    }
   } catch (err) {
     console.error('[API ERROR]', err);
-    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: 'Internal server error' }));
+    sendJsonHttp(res, 500, { error: 'INTERNAL_SERVER_ERROR', message: 'Lỗi xử lý máy chủ.' });
     return;
   }
 
@@ -392,42 +555,95 @@ const server = http.createServer(async (req, res) => {
     res.end('Steppe Chess API running (run npm run build to generate dist/).');
     return;
   }
-  const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
-  let filePath = path.join(DIST_DIR, safePath === '/' ? 'index.html' : safePath);
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(DIST_DIR, 'index.html');
+  const resolved = resolveStaticPath(
+    DIST_DIR,
+    pathname,
+    (p) => fs.existsSync(p),
+    (p) => fs.statSync(p).isDirectory()
+  );
+  if (resolved.status === 'forbidden') {
+    sendJsonHttp(res, 403, { error: 'FORBIDDEN', message: 'Truy cập bị từ chối.' });
+    return;
   }
+  if (resolved.status === 'not_found') {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+    return;
+  }
+  const filePath = resolved.filePath;
   const ext = path.extname(filePath).toLowerCase();
   const mime = MIME[ext] || 'application/octet-stream';
   if (ext === '.html') {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-  } else if (ext) {
+  } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
     res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
+  } else if (ext) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
   }
   res.writeHead(200, { 'Content-Type': mime });
   fs.createReadStream(filePath).pipe(res);
 });
 
-// WebSocket Server at /ws
-const wss = new WebSocketServer({ server, path: '/ws' });
+// WebSocket Server at /ws (Origin check + maxPayload + heartbeat + rate limit)
+let nextSocketId = 1;
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  maxPayload: MAX_WS_PAYLOAD_BYTES,
+  verifyClient: ({ origin, req }, done) => {
+    if (isOriginAllowed(origin, req.headers.host, ALLOWED_ORIGINS)) {
+      done(true);
+      return;
+    }
+    done(false, 403, 'Forbidden Origin');
+  },
+});
+
+const heartbeatInterval = setInterval(() => {
+  for (const client of wss.clients) {
+    if (client.isAlive === false) {
+      client.terminate();
+      continue;
+    }
+    client.isAlive = false;
+    client.ping();
+  }
+}, HEARTBEAT_INTERVAL_MS);
+
+function isSocketSeatOwner(ws, room) {
+  if (!room || !ws.meta.color || !ws.meta.playerKey) return false;
+  const seatKey = ws.meta.color === 'w' ? room.whitePlayerId : room.blackPlayerId;
+  return safeEqualString(seatKey, ws.meta.playerKey);
+}
+
 wss.on('connection', (ws) => {
-  ws.meta = { playerId: null, name: 'Kỳ thủ', roomCode: null, color: null };
+  ws.isAlive = true;
+  ws.meta = { id: nextSocketId++, playerKey: null, name: 'Kỳ thủ', roomCode: null, color: null };
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
 
   ws.on('message', async (raw) => {
+    if (!wsMessageLimiter.allow(`ws:${ws.meta.id}`)) {
+      sendJson(ws, { type: 'error', message: 'Bạn thao tác quá nhanh, vui lòng chậm lại.' });
+      return;
+    }
     let msg;
     try {
       msg = JSON.parse(raw.toString());
     } catch {
       return;
     }
-    const type = msg?.type;
-    if (msg.playerId) ws.meta.playerId = cleanPlayerId(msg.playerId);
+    if (!msg || typeof msg !== 'object') return;
+    const type = msg.type;
     if (msg.name) ws.meta.name = cleanName(msg.name);
 
     try {
       if (type === 'create_room') {
+        const { playerKey, issuedToken } = ensureWsPlayerKey(ws, msg.playerToken);
         await createAndJoinRoom(ws, {
-          playerId: ws.meta.playerId || cleanPlayerId(''),
+          playerKey,
+          issuedToken,
           name: ws.meta.name,
           timeLimitSec: msg.timeLimitSec,
           timeIncSec: msg.timeIncSec,
@@ -435,42 +651,45 @@ wss.on('connection', (ws) => {
         });
       } else if (type === 'join_room') {
         await handleJoinRoom(ws, {
-          playerId: ws.meta.playerId || cleanPlayerId(''),
+          presentedToken: msg.playerToken,
           name: ws.meta.name,
           code: msg.code,
         });
       } else if (type === 'find_random') {
         removeFromQueue(ws);
-        const playerId = ws.meta.playerId || cleanPlayerId('');
+        const { playerKey, issuedToken } = ensureWsPlayerKey(ws, msg.playerToken);
         const name = ws.meta.name;
-        ws.meta.playerId = playerId;
-        await db.upsertPlayer(playerId, name);
+        if (issuedToken) {
+          sendJson(ws, { type: 'session_token', playerToken: issuedToken });
+        }
+        await db.upsertPlayer(playerKey, name);
 
         // Try matching with an existing queued player first!
         while (randomQueue.length > 0) {
           const opp = randomQueue.shift();
-          if (opp.ws.readyState !== 1 || opp.playerId === playerId) continue;
+          if (opp.ws.readyState !== 1 || safeEqualString(opp.playerKey, playerKey)) continue;
           const room = await createAndJoinRoom(opp.ws, {
-            playerId: opp.playerId,
+            playerKey: opp.playerKey,
             name: opp.name,
             timeLimitSec: msg.timeLimitSec ?? opp.timeLimitSec ?? 600,
             timeIncSec: msg.timeIncSec ?? opp.timeIncSec ?? 0,
             visibility: 'public',
           });
-          await handleJoinRoom(ws, { playerId, name, code: room.code });
+          if (!room) continue;
+          await handleJoinRoom(ws, { playerKey, name, code: room.code });
           return;
         }
-        // Or join an open public waiting room in DB/memory!
+        // Or join an open public waiting room in memory!
         for (const r of activeRooms.values()) {
-          if (r.status === 'waiting' && r.visibility === 'public' && r.whitePlayerId !== playerId && !r.blackPlayerId) {
-            await handleJoinRoom(ws, { playerId, name, code: r.code });
+          if (r.status === 'waiting' && r.visibility === 'public' && !safeEqualString(r.whitePlayerId, playerKey) && !r.blackPlayerId) {
+            await handleJoinRoom(ws, { playerKey, name, code: r.code });
             return;
           }
         }
         // Otherwise join random queue AND create no orphan room yet
         randomQueue.push({
           ws,
-          playerId,
+          playerKey,
           name,
           timeLimitSec: clampTimeSec(msg.timeLimitSec ?? 600),
           timeIncSec: clampIncSec(msg.timeIncSec ?? 0),
@@ -481,7 +700,7 @@ wss.on('connection', (ws) => {
         sendJson(ws, { type: 'matchmaking_cancelled' });
       } else if (type === 'make_move') {
         const room = activeRooms.get(ws.meta.roomCode);
-        if (!room || room.status !== 'playing') return;
+        if (!room || room.status !== 'playing' || !isSocketSeatOwner(ws, room)) return;
         if (room.chess.turn() !== ws.meta.color) {
           sendJson(ws, { type: 'error', message: 'Chưa tới lượt bạn!' });
           return;
@@ -535,12 +754,12 @@ wss.on('connection', (ws) => {
         }
       } else if (type === 'resign') {
         const room = activeRooms.get(ws.meta.roomCode);
-        if (!room || room.status !== 'playing' || !ws.meta.color) return;
+        if (!room || room.status !== 'playing' || !isSocketSeatOwner(ws, room)) return;
         const winner = ws.meta.color === 'w' ? 'b' : 'w';
         await finishRoom(room, winner, 'RESIGN');
       } else if (type === 'rematch') {
         const room = activeRooms.get(ws.meta.roomCode);
-        if (!room || room.status !== 'finished' || !ws.meta.color) return;
+        if (!room || room.status !== 'finished' || !isSocketSeatOwner(ws, room)) return;
         room.rematchVotes[ws.meta.color] = true;
         if (room.rematchVotes.w && room.rematchVotes.b) {
           // Swap colors cleanly & reset board!
@@ -588,7 +807,43 @@ wss.on('connection', (ws) => {
   });
 });
 
-await db.init();
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.info(`[Steppe Chess Server] Shutting down (${signal})...`);
+  clearInterval(clockInterval);
+  clearInterval(heartbeatInterval);
+  const failsafe = setTimeout(() => process.exit(1), 5000);
+  failsafe.unref();
+  try {
+    for (const client of wss.clients) {
+      try {
+        client.close(1001, 'Server shutting down');
+      } catch {
+        // Ignore close errors
+      }
+    }
+    await new Promise((resolve) => wss.close(() => resolve()));
+    await new Promise((resolve) => server.close(() => resolve()));
+    await db.close();
+    clearTimeout(failsafe);
+    process.exit(0);
+  } catch (err) {
+    console.error('[SHUTDOWN ERROR]', err);
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+
+try {
+  await db.init();
+} catch (err) {
+  console.error('[FATAL] Database initialization failed:', err.message);
+  process.exit(1);
+}
 server.listen(PORT, '0.0.0.0', () => {
   console.info(`[Steppe Chess Server] Listening on http://0.0.0.0:${PORT} (DB: ${db.mode})`);
 });

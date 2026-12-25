@@ -3,15 +3,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
+import { sanitizeLeaderboardPlayer, sanitizeMatchPublic } from './security.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const JSON_PATH = path.join(DATA_DIR, 'chess_db.json');
+const DEFAULT_DATA_DIR = path.join(__dirname, '..', 'data');
 
 const { Pool } = pg;
 
 export class ChessDatabase {
   constructor() {
     this.mode = process.env.DATABASE_URL ? 'postgres' : 'local-json';
+    this.dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : DEFAULT_DATA_DIR;
+    this.jsonPath = path.join(this.dataDir, 'chess_db.json');
     this.pool = null;
     this.store = null;
     this.saveTimer = null;
@@ -30,16 +33,24 @@ export class ChessDatabase {
         console.info('[DB] Connected to PostgreSQL and verified schema.');
         return;
       } catch (err) {
-        console.warn('[DB] PostgreSQL unavailable, falling back to local-json:', err.message);
-        this.pool = null;
+        const allowFallback =
+          process.env.NODE_ENV !== 'production' && process.env.ALLOW_JSON_FALLBACK === 'true';
+        if (this.pool) {
+          await this.pool.end().catch(() => {});
+          this.pool = null;
+        }
+        if (!allowFallback) {
+          throw new Error(`PostgreSQL initialization failed (fail-fast): ${err.message}`);
+        }
+        console.warn('[DB] PostgreSQL unavailable, falling back to local-json (dev opt-in):', err.message);
         this.mode = 'local-json';
       }
     }
 
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (fs.existsSync(JSON_PATH)) {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    if (fs.existsSync(this.jsonPath)) {
       try {
-        this.store = JSON.parse(fs.readFileSync(JSON_PATH, 'utf8'));
+        this.store = JSON.parse(fs.readFileSync(this.jsonPath, 'utf8'));
       } catch {
         this.store = null;
       }
@@ -48,7 +59,22 @@ export class ChessDatabase {
       this.store = { players: {}, rooms: {}, roomMoves: {}, matchHistory: [], nextMatchId: 1, nextMoveId: 1 };
       this.flushJsonNow();
     }
-    console.info(`[DB] Using persistent local JSON store at ${JSON_PATH}`);
+    console.info(`[DB] Using persistent local JSON store at ${this.jsonPath}`);
+  }
+
+  async close() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.mode === 'local-json') {
+      this.flushJsonNow();
+      return;
+    }
+    if (this.pool) {
+      await this.pool.end();
+      this.pool = null;
+    }
   }
 
   async createPostgresSchema() {
@@ -132,9 +158,9 @@ export class ChessDatabase {
   flushJsonNow() {
     if (this.mode !== 'local-json' || !this.store) return;
     try {
-      const tmp = `${JSON_PATH}.tmp`;
+      const tmp = `${this.jsonPath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(this.store, null, 2));
-      fs.renameSync(tmp, JSON_PATH);
+      fs.renameSync(tmp, this.jsonPath);
     } catch (err) {
       console.error('[DB] Failed writing JSON store:', err.message);
     }
@@ -397,9 +423,9 @@ export class ChessDatabase {
          FROM match_history ORDER BY finished_at DESC LIMIT $1`,
         [safeLimit]
       );
-      return r.rows;
+      return r.rows.map(sanitizeMatchPublic);
     }
-    return this.store.matchHistory.slice(0, safeLimit);
+    return this.store.matchHistory.slice(0, safeLimit).map(sanitizeMatchPublic);
   }
 
   async getLeaderboard(limit = 15) {
@@ -413,12 +439,13 @@ export class ChessDatabase {
          LIMIT $1`,
         [safeLimit]
       );
-      return r.rows;
+      return r.rows.map(sanitizeLeaderboardPlayer);
     }
     return Object.values(this.store.players)
       .filter((p) => p.wins + p.losses + p.draws > 0)
       .sort((a, b) => b.wins - a.wins || b.draws - a.draws || a.losses - b.losses)
-      .slice(0, safeLimit);
+      .slice(0, safeLimit)
+      .map(sanitizeLeaderboardPlayer);
   }
 }
 

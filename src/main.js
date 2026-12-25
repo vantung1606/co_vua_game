@@ -416,7 +416,14 @@ function renderHud() {
   for (let i = 0; i < hist.length; i += 2) {
     const row = document.createElement('div');
     row.className = 'move-row';
-    row.innerHTML = `<span class="idx">${i / 2 + 1}.</span><span>${hist[i].san}</span><span>${hist[i + 1]?.san || ''}</span>`;
+    const idxSpan = document.createElement('span');
+    idxSpan.className = 'idx';
+    idxSpan.textContent = `${i / 2 + 1}.`;
+    const whiteSpan = document.createElement('span');
+    whiteSpan.textContent = hist[i].san;
+    const blackSpan = document.createElement('span');
+    blackSpan.textContent = hist[i + 1]?.san || '';
+    row.append(idxSpan, whiteSpan, blackSpan);
     listEl.appendChild(row);
   }
   listEl.scrollTop = listEl.scrollHeight;

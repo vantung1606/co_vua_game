@@ -1,6 +1,6 @@
-# Cờ Vua Thảo Nguyên 3D (Steppe Chess)
+# Cờ Vua Thảo Nguyên 3D (Chessorax)
 
-Game cờ vua 3D trên nền **Three.js + Vite + chess.js**, chuẩn luật FIDE đầy đủ (nhập thành, bắt tốt qua đường, phong cấp, chiếu, chiếu hết, hòa cờ), đấu AI 3 cấp độ hoặc 2 người chơi tại chỗ, hiệu ứng giao chiến & âm thanh Web Audio.
+Game cờ vua 3D trên nền **Three.js + Vite + chess.js**, backend **Node.js (`node:http` + `ws`) + PostgreSQL (`pg`)**, chuẩn luật FIDE đầy đủ (nhập thành, bắt tốt qua đường, phong cấp, chiếu, chiếu hết, hòa cờ), đấu AI 3 cấp độ, 2 người chơi cùng máy và chơi Online thời gian thực.
 
 ## Nhân vật & Thế giới 3D (CC0)
 - **Phe Trắng (Liên Minh Anh Hùng):** `KayKit Adventurers` (CC0) — `Rogue_Hooded`, `Barbarian`, `Mage`, `Rogue`, `Knight` + ngựa trắng `Horse_White` (Quaternius CC0).
@@ -8,21 +8,37 @@ Game cờ vua 3D trên nền **Three.js + Vite + chess.js**, chuẩn luật FIDE
 - **Khung cảnh:** `KayKit Medieval Hexagon Pack` (CC0) — lâu đài, tháp canh, doanh trại, cối xay gió, rào đá, đồi núi & cây xanh + cỏ hoa thảo nguyên.
 
 ## Chạy local
+Cài dependency:
 ```bash
-npm install
+npm ci
+```
+Chạy song song backend API/WS (`:8080`) và Vite dev server (`:5175`):
+```bash
+# Terminal 1 (mặc định dùng local JSON ở ./data nếu chưa đặt DATABASE_URL)
+npm run server
+
+# Terminal 2
 npm run dev
 ```
 Mở `http://localhost:5175`.
 
-## Build production
+## Kiểm thử & Build production
 ```bash
+npm test
 npm run build
-npm run preview
+npm start
 ```
 
-## Deploy lên Railway
-Repo đã cấu hình sẵn `Dockerfile` (multi-stage `node:20-alpine` → `nginx:alpine`) và `nginx.conf.template` tự nhận `$PORT` của Railway, bật gzip và cache 30 ngày cho `.glb`/`.gltf`/`.bin`.
+## Biến môi trường Backend
+- `PORT`: Cổng HTTP/WS (mặc định `8080` khi chạy local, Railway tự truyền `$PORT`).
+- `NODE_ENV`: Đặt `production` khi triển khai.
+- `DATABASE_URL`: Chuỗi kết nối PostgreSQL. **Lưu ý:** Trong `NODE_ENV=production` hoặc khi `DATABASE_URL` được khai báo mà kết nối lỗi, server sẽ **fail-fast** (thoát mã lỗi `1`) thay vì rơi về file JSON cục bộ.
+- `DATABASE_SSL`: Đặt `false` nếu kết nối Postgres nội bộ không dùng TLS.
+- `ALLOWED_ORIGINS`: Danh sách origin cho phép CORS/WS, phân tách bằng dấu phẩy (cùng domain/same-origin luôn được phép).
+- `DATA_DIR`: Ghi đè thư mục lưu trữ `local-json` khi dev/test (mặc định `./data`).
+- `ALLOW_JSON_FALLBACK`: Chỉ dùng ngoài production (`true`) nếu cố ý muốn fallback về JSON khi Postgres local chưa bật.
 
-1. Trên Railway: **New Project** → **Deploy from GitHub repo** → chọn `vantung1606/co_vua_game`.
-2. Railway tự build bằng `Dockerfile` (không cần cấu hình biến môi trường).
-3. Vào **Settings → Networking → Generate Domain** để lấy link web công khai.
+## Deploy lên Railway
+Repo chạy bằng multi-stage `Dockerfile` (`node:20-alpine` build `dist/` → `node:20-alpine` chạy `node server/index.js` phục vụ static + REST API + WebSocket `/ws` + PostgreSQL).
+
+*(File cũ `nginx.conf.template` không còn được `Dockerfile` sử dụng.)*
