@@ -85,15 +85,15 @@ test('resolvePgSslConfig defaults to strict TLS verification', () => {
 
 test('migration runner executes pending migrations sequentially and rolls back on error', async () => {
   const files = listMigrationFiles();
-  assert.deepEqual(files, ['001_initial.sql', '002_integrity_indexes.sql']);
+  assert.deepEqual(files, ['001_initial.sql', '002_integrity_indexes.sql', '003_auth_economy_inventory.sql']);
 
   const pool = makeFakePool();
   const firstRun = await runMigrations(pool);
-  assert.deepEqual(firstRun, ['001_initial.sql', '002_integrity_indexes.sql']);
+  assert.deepEqual(firstRun, ['001_initial.sql', '002_integrity_indexes.sql', '003_auth_economy_inventory.sql']);
   assert.equal(pool.released, true);
-  assert.equal(pool.applied.size, 2);
-  assert.equal(pool.queries.filter((q) => q.sql === 'BEGIN').length, 2);
-  assert.equal(pool.queries.filter((q) => q.sql === 'COMMIT').length, 2);
+  assert.equal(pool.applied.size, 3);
+  assert.equal(pool.queries.filter((q) => q.sql === 'BEGIN').length, 3);
+  assert.equal(pool.queries.filter((q) => q.sql === 'COMMIT').length, 3);
 
   // Idempotent second run applies nothing
   const secondRun = await runMigrations(pool);
@@ -249,3 +249,4 @@ test('activeRooms evicts finished idle rooms while keeping persisted API data', 
   assert.equal(persisted.status, 200);
   assert.equal(persisted.json.room.status, 'finished');
 });
+

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-25",
+  "budgets": {
+    "maxCharacterBytes": 5500000,
+    "maxMountBytes": 2000000,
+    "maxTotalProdModelsBytes": 45000000
+  },
+  "factions": [
+    {
+      "id": "army_anh_hung",
+      "name": "Liên Minh Anh Hùng",
+      "side": "w",
+      "status": "verified",
+      "license": "CC0",
+      "source": "KayKit Adventurers + Quaternius Horse",
+      "pieces": {
+        "p": "public/models/kaykit/Rogue_Hooded.glb",
+        "r": "public/models/kaykit/Barbarian.glb",
+        "b": "public/models/kaykit/Mage.glb",
+        "q": "public/models/kaykit/Rogue.glb",
+        "k": "public/models/kaykit/Knight.glb",
+        "n": "public/models/cc0/Horse_White.glb"
+      }
+    },
+    {
+      "id": "army_quan_xuong",
+      "name": "Quân Đoàn Xương",
+      "side": "b",
+      "status": "verified",
+      "license": "CC0",
+      "source": "KayKit Skeletons + Quaternius Horse",
+      "pieces": {
+        "p": "public/models/kaykit/Skeleton_Minion.glb",
+        "r": "public/models/kaykit/Skeleton_Warrior.glb",
+        "b": "public/models/kaykit/Skeleton_Mage.glb",
+        "q": "public/models/kaykit/Skeleton_Rogue.glb",
+        "k": "public/models/kaykit/Skeleton_Warrior.glb",
+        "n": "public/models/cc0/Horse.glb"
+      }
+    },
+    {
+      "id": "army_elven_kingdom",
+      "name": "Vương Quốc Tiên Tộc",
+      "side": "w",
+      "status": "pending_assets",
+      "license": "TBD",
+      "source": "Chờ cung cấp asset 3D CC0/bản quyền chính thức",
+      "pieces": {}
+    }
+  ],
+  "boards": [
+    { "id": "board_steppe_royal", "themeKey": "steppe-royal", "status": "verified", "renderer": "procedural+kaykit-world-cc0" },
+    { "id": "board_obsidian_dunes", "themeKey": "obsidian-dunes", "status": "verified", "renderer": "procedural+kaykit-world-cc0" }
+  ]
+}

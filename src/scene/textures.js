@@ -22,9 +22,9 @@ export function createTurfTexture(variant = 'light') {
   const c = makeCanvas(512, 512);
   const ctx = c.getContext('2d');
 
-  if (variant === 'light' || variant === 'ivory' || variant === 'mono-light') {
-    // Ultra-clean matte board tiles (warm birch/maple default — zero blotchy noise!)
-    const baseHex = variant === 'mono-light' ? '#d9dde3' : variant === 'ivory' ? '#e3d2b0' : '#dfd2b5';
+  if (variant === 'light' || variant === 'ivory' || variant === 'mono-light' || variant === 'sand') {
+    // Ultra-clean matte board tiles (warm birch/maple default, or golden sandstone for obsidian-dunes board!)
+    const baseHex = variant === 'mono-light' ? '#d9dde3' : variant === 'sand' ? '#d7b57c' : variant === 'ivory' ? '#e3d2b0' : '#dfd2b5';
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 512, 512);
 
@@ -53,9 +53,9 @@ export function createTurfTexture(variant = 'light') {
     ctx.strokeStyle = 'rgba(96, 78, 56, 0.14)';
     ctx.lineWidth = 2;
     ctx.strokeRect(10, 10, 492, 492);
-  } else if (variant === 'slate' || variant === 'mono-dark' || variant === 'dark') {
-    // Clean harmonious dark tiles: warm walnut (colorblind-safe!), cool slate (mono), calm sage (classic)
-    const baseHex = variant === 'mono-dark' ? '#6a727e' : variant === 'slate' ? '#826044' : '#5e7e64';
+  } else if (variant === 'slate' || variant === 'mono-dark' || variant === 'dark' || variant === 'obsidian') {
+    // Clean harmonious dark tiles: warm walnut, cool slate, calm sage, or volcanic obsidian!
+    const baseHex = variant === 'mono-dark' ? '#6a727e' : variant === 'obsidian' ? '#2c2738' : variant === 'slate' ? '#826044' : '#5e7e64';
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 512, 512);
 

@@ -899,6 +899,22 @@ export function buildSteppeWorld(scene, { onPropLoaded } = {}) {
       scene.remove(worldRoot);
       if (scene.fog) scene.fog = null;
     },
+    setBoardTheme(themeKey = 'steppe-royal') {
+      const isDunes = themeKey === 'obsidian-dunes';
+      skyMat.uniforms.topColor.value.set(isDunes ? '#0b1433' : '#275fa3');
+      skyMat.uniforms.midColor.value.set(isDunes ? '#263868' : '#649bc7');
+      skyMat.uniforms.horizonColor.value.set(isDunes ? '#8b5e3c' : '#e3cda4');
+      skyMat.uniforms.sunColor.value.set(isDunes ? '#fde68a' : '#ffe7a8');
+      if (scene.fog) {
+        scene.fog.color.set(isDunes ? '#1b2642' : '#c8e4fb');
+      }
+      terrainMat.color.set(isDunes ? '#a9845a' : '#d8e3d2');
+      grassMesh.visible = !isDunes;
+      flowers.visible = !isDunes;
+      apron.material.color.set(isDunes ? '#4a3d38' : '#b4a588');
+      roadMat.color.set(isDunes ? '#8d7154' : '#ffffff');
+      pollenUniforms.uColor.value.set(isDunes ? '#fbbf24' : '#fff2a6');
+    },
     setPalette(mode = 'colorblind') {
       const pack = bannerTexCache[mode] || bannerTexCache.colorblind;
       for (const b of animatables.banners) {

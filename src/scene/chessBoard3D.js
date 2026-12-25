@@ -68,7 +68,10 @@ export class ChessBoard3D {
       slate: createTurfTexture('slate'),
       monoLight: createTurfTexture('mono-light'),
       monoDark: createTurfTexture('mono-dark'),
+      sand: createTurfTexture('sand'),
+      obsidian: createTurfTexture('obsidian'),
     };
+    this.boardTheme = 'steppe-royal';
     const borderTex = createStoneTexture(707, true);
 
     this.lightMat = new THREE.MeshStandardMaterial({
@@ -96,15 +99,16 @@ export class ChessBoard3D {
     this.group.add(outerStep);
 
     const plinthGeo = new THREE.BoxGeometry(SQUARE_SIZE * 8 + 1.55, 0.36, SQUARE_SIZE * 8 + 1.55);
-    const plinthMat = new THREE.MeshStandardMaterial({ map: borderTex, color: '#cfc3a7', roughness: 0.76, metalness: 0.08 });
-    const plinth = new THREE.Mesh(plinthGeo, plinthMat);
+    this.plinthMat = new THREE.MeshStandardMaterial({ map: borderTex, color: '#cfc3a7', roughness: 0.76, metalness: 0.08 });
+    const plinth = new THREE.Mesh(plinthGeo, this.plinthMat);
     plinth.position.y = -0.22;
     plinth.receiveShadow = true;
     plinth.castShadow = true;
     this.group.add(plinth);
 
     // Burnished royal gold inner frame around the 8x8 playing grid + 4 corner gold studs
-    const trimMat = new THREE.MeshStandardMaterial({ color: '#d8a63c', roughness: 0.32, metalness: 0.82 });
+    this.trimMat = new THREE.MeshStandardMaterial({ color: '#d8a63c', roughness: 0.32, metalness: 0.82 });
+    const trimMat = this.trimMat;
     const sideLen = SQUARE_SIZE * 8 + 0.18;
     [
       [0, -0.02, -sideLen / 2, sideLen + 0.18, 0.10, 0.18],
@@ -265,11 +269,33 @@ export class ChessBoard3D {
     this.checkGroup.add(this.checkRing);
   }
 
+  setBoardTheme(themeKey = 'steppe-royal') {
+    this.boardTheme = themeKey === 'obsidian-dunes' ? 'obsidian-dunes' : 'steppe-royal';
+    this.setPalette(this.palette);
+  }
+
   setPalette(mode = 'colorblind') {
     this.palette = mode;
-    if (mode === 'classic') {
+    if (this.boardTheme === 'obsidian-dunes') {
+      this.lightMat.map = this.tileTextures.sand;
+      this.darkMat.map = this.tileTextures.obsidian;
+      if (this.plinthMat) this.plinthMat.color.set('#5c4d42');
+      if (this.trimMat) this.trimMat.color.set('#c48b3b');
+      this.whiteStripeMat.color.set('#38bdf8');
+      this.whiteStripeMat.emissive.set('#0284c7');
+      this.blackStripeMat.color.set('#f59e0b');
+      this.blackStripeMat.emissive.set('#b45309');
+      this.whiteGemMats.forEach((m) => { m.color.set('#7dd3fc'); m.emissive.set('#38bdf8'); });
+      this.blackGemMats.forEach((m) => { m.color.set('#fbbf24'); m.emissive.set('#d97706'); });
+      this.dotColor = '#7dd3fc';
+      this.captureColor = '#f59e0b';
+      this.checkRing.material.color.set('#f97316');
+      this.selectedRing.material.color.set('#fde047');
+    } else if (mode === 'classic') {
       this.lightMat.map = this.tileTextures.light;
       this.darkMat.map = this.tileTextures.dark;
+      if (this.plinthMat) this.plinthMat.color.set('#cfc3a7');
+      if (this.trimMat) this.trimMat.color.set('#d8a63c');
       this.whiteStripeMat.color.set('#2563eb');
       this.whiteStripeMat.emissive.set('#1d4ed8');
       this.blackStripeMat.color.set('#e11d48');
@@ -297,6 +323,8 @@ export class ChessBoard3D {
       // High-contrast Okabe-Ito colorblind-safe Blue vs Orange-Amber + Slate board!
       this.lightMat.map = this.tileTextures.ivory;
       this.darkMat.map = this.tileTextures.slate;
+      if (this.plinthMat) this.plinthMat.color.set('#cfc3a7');
+      if (this.trimMat) this.trimMat.color.set('#d8a63c');
       this.whiteStripeMat.color.set('#0284c7');
       this.whiteStripeMat.emissive.set('#0369a1');
       this.blackStripeMat.color.set('#f97316');

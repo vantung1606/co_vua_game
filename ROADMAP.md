@@ -97,6 +97,10 @@ steppe_chess/
 
 ---
 
+### Phase 3 → Phase 8 — Trạng thái Tổng hợp (2026-12-25)
+- **Code & Test cục bộ hoàn tất trên nhánh `phase-3-to-8-mvp`** (chưa push/deploy; `npm test`: **25/25 pass**; `npm run build`: **pass**; `npm run validate:assets`: **OK**; `npm run loadtest` local: `1,735.8 req/s`, p95 `21.35 ms`, `0%` lỗi; `npm audit`: **0 vulnerabilities**).
+- **Còn phụ thuộc đầu vào bên ngoài:** Asset `.glb` thật cho phe thứ 3 (`army_elven_kingdom` đang `pending_assets`), nén Draco/Meshopt kéo tải đầu ≤ 10 MB, đo FPS/4G trên điện thoại thật, chạy migration + diễn tập `pg_restore` trên PostgreSQL staging/production. Xem chi tiết tại [PROGRESS.md](PROGRESS.md) và [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ### Phase 3 — Tài khoản & Phiên đăng nhập
 - **Mục tiêu:** Cho phép người chơi tạo tài khoản để lưu tiến trình, ví tiền, kho đồ bền vững (khách vẫn chơi được không cần đăng nhập).
 - **Công việc chính (hỏi trước khi đổi schema & thêm thư viện nếu cần):**

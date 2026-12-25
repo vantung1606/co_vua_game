@@ -1,10 +1,14 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Chess } from 'chess.js';
 import { ChessDatabase } from './db.js';
+import { createLogger } from './logger.js';
+import { SESSION_COOKIE_NAME, buildSessionCookie, parseCookies } from './modules/auth.js';
+import { EconomyError } from './modules/economy.js';
 import {
   createRateLimiter,
   generatePlayerToken,
@@ -32,6 +36,9 @@ const WS_REPLACED_CLOSE_CODE = 4001;
 const ROOM_FINISHED_TTL_MS = Math.max(50, Number(process.env.ROOM_FINISHED_TTL_MS || 5 * 60 * 1000));
 const ROOM_WAITING_TTL_MS = Math.max(50, Number(process.env.ROOM_WAITING_TTL_MS || 15 * 60 * 1000));
 const CLOCK_INTERVAL_MS = Math.max(50, Number(process.env.CLOCK_INTERVAL_MS || 1000));
+const ABANDON_GRACE_MS = Math.max(100, Number(process.env.ABANDON_GRACE_MS || 90_000));
+const logger = createLogger('steppe-server');
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.xml', '.txt', '.svg', '.gltf', '.glb']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -118,7 +125,60 @@ function applyCorsHeaders(req, res) {
 }
 
 const roomPostLimiter = createRateLimiter({ maxRequests: 10, windowMs: 60_000 });
+const authLimiter = createRateLimiter({ maxRequests: 12, windowMs: 5 * 60_000 });
 const wsMessageLimiter = createRateLimiter({ maxRequests: 20, windowMs: 1_000 });
+
+function readJsonBody(req, res, maxBytes = MAX_POST_BODY_BYTES) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let bodyBytes = 0;
+    let done = false;
+    req.on('data', (chunk) => {
+      if (done) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bodyBytes += buf.length;
+      if (bodyBytes > maxBytes) {
+        done = true;
+        sendJsonHttp(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Dữ liệu gửi lên quá lớn.' });
+        req.resume();
+        resolve(null);
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (done || res.writableEnded) return;
+      done = true;
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        const data = JSON.parse(raw || '{}');
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          sendJsonHttp(res, 400, { error: 'VALIDATION_ERROR', message: 'Dữ liệu yêu cầu không hợp lệ.' });
+          resolve(null);
+          return;
+        }
+        resolve(data);
+      } catch {
+        sendJsonHttp(res, 400, { error: 'VALIDATION_ERROR', message: 'Dữ liệu yêu cầu không hợp lệ.' });
+        resolve(null);
+      }
+    });
+  });
+}
+
+function getSessionTokenFromReq(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies[SESSION_COOKIE_NAME]) return cookies[SESSION_COOKIE_NAME];
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return null;
+}
+
+function isSecureCookieReq(req) {
+  return process.env.NODE_ENV === 'production' || req.headers['x-forwarded-proto'] === 'https';
+}
 
 const db = new ChessDatabase();
 const activeRooms = new Map(); // code -> RoomState
@@ -146,6 +206,7 @@ function createMemoryRoom({ code, visibility, timeLimitSec, timeIncSec, whitePla
     endReason: null,
     moves: [],
     sockets: { w: null, b: null },
+    disconnectedAt: { w: null, b: null },
     rematchVotes: { w: false, b: false },
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
@@ -194,6 +255,7 @@ function hydrateRoomFromDb({ room, moves }) {
       fenAfter: m.fen_after,
     })),
     sockets: { w: null, b: null },
+    disconnectedAt: { w: null, b: null },
     rematchVotes: { w: false, b: false },
     createdAt: Date.now(),
     lastActivityAt: Date.now(),
@@ -245,6 +307,8 @@ function serializeRoom(room) {
     blackName: room.blackName || 'Chờ đối thủ...',
     whiteConnected: Boolean(room.sockets.w && room.sockets.w.readyState === 1),
     blackConnected: Boolean(room.sockets.b && room.sockets.b.readyState === 1),
+    whiteDisconnectDeadline: room.disconnectedAt?.w ? room.disconnectedAt.w + ABANDON_GRACE_MS : null,
+    blackDisconnectDeadline: room.disconnectedAt?.b ? room.disconnectedAt.b + ABANDON_GRACE_MS : null,
     whiteMs: Math.round(room.whiteMs),
     blackMs: Math.round(room.blackMs),
     winnerColor: room.winnerColor,
@@ -299,8 +363,14 @@ function detachSocketFromRoom(ws) {
   if (!code) return;
   const room = activeRooms.get(code);
   if (!room) return;
-  if (room.sockets.w === ws) room.sockets.w = null;
-  if (room.sockets.b === ws) room.sockets.b = null;
+  if (room.sockets.w === ws) {
+    room.sockets.w = null;
+    if (room.status === 'playing' && room.disconnectedAt) room.disconnectedAt.w = Date.now();
+  }
+  if (room.sockets.b === ws) {
+    room.sockets.b = null;
+    if (room.status === 'playing' && room.disconnectedAt) room.disconnectedAt.b = Date.now();
+  }
   room.lastActivityAt = Date.now();
   ws.meta.roomCode = null;
   ws.meta.color = null;
@@ -344,6 +414,7 @@ function replaceSeatSocket(room, seat, newWs) {
     }
   }
   room.sockets[seat] = newWs;
+  if (room.disconnectedAt) room.disconnectedAt[seat] = null;
   room.lastActivityAt = Date.now();
 }
 
@@ -441,7 +512,19 @@ const clockInterval = setInterval(async () => {
   try {
     const now = Date.now();
     for (const room of activeRooms.values()) {
-      if (room.status === 'playing' && room.timeLimitSec > 0) {
+      if (room.status !== 'playing') continue;
+      // Abandon check (works even for unlimited timeLimitSec === 0 games!)
+      if (room.disconnectedAt) {
+        if (room.disconnectedAt.w && now - room.disconnectedAt.w >= ABANDON_GRACE_MS) {
+          await finishRoom(room, 'b', 'ABANDON');
+          continue;
+        }
+        if (room.disconnectedAt.b && now - room.disconnectedAt.b >= ABANDON_GRACE_MS) {
+          await finishRoom(room, 'w', 'ABANDON');
+          continue;
+        }
+      }
+      if (room.timeLimitSec > 0) {
         const winner = tickRoomClock(room, now);
         if (winner) {
           await finishRoom(room, winner, 'TIMEOUT');
@@ -449,6 +532,7 @@ const clockInterval = setInterval(async () => {
       }
     }
     roomPostLimiter.prune(now);
+    authLimiter.prune(now);
     wsMessageLimiter.prune(now);
     evictStaleRooms(now);
   } catch (err) {
@@ -481,6 +565,149 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    // ---- v1 Auth, Profile, Wallet, Shop & Inventory API ----
+    if (pathname === '/api/v1/auth/register' && req.method === 'POST') {
+      const ip = getClientIp(req);
+      if (!authLimiter.allow(`reg:${ip}`)) {
+        sendJsonHttp(res, 429, { error: 'RATE_LIMITED', message: 'Bạn thao tác quá nhanh, vui lòng thử lại sau.' });
+        return;
+      }
+      const data = await readJsonBody(req, res);
+      if (!data) return;
+      try {
+        const created = await db.registerUser({
+          username: data.username,
+          password: data.password,
+          displayName: data.displayName,
+          guestPlayerToken: data.guestPlayerToken || null,
+        });
+        res.setHeader('Set-Cookie', buildSessionCookie(created.sessionToken, { secure: isSecureCookieReq(req) }));
+        logger.info('auth_register', { userId: created.user.id });
+        sendJsonHttp(res, 201, { user: created.user });
+      } catch (err) {
+        if (err instanceof EconomyError) {
+          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
+        } else {
+          throw err;
+        }
+      }
+      return;
+    }
+
+    if (pathname === '/api/v1/auth/login' && req.method === 'POST') {
+      const ip = getClientIp(req);
+      const data = await readJsonBody(req, res);
+      if (!data) return;
+      if (!authLimiter.allow(`login:${ip}:${String(data.username || '').toLowerCase()}`)) {
+        sendJsonHttp(res, 429, { error: 'RATE_LIMITED', message: 'Thử đăng nhập quá nhiều lần, vui lòng chờ vài phút.' });
+        return;
+      }
+      try {
+        const logged = await db.loginUser({ username: data.username, password: data.password });
+        res.setHeader('Set-Cookie', buildSessionCookie(logged.sessionToken, { secure: isSecureCookieReq(req) }));
+        logger.info('auth_login', { userId: logged.user.id });
+        sendJsonHttp(res, 200, { user: logged.user });
+      } catch (err) {
+        if (err instanceof EconomyError) {
+          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
+        } else {
+          throw err;
+        }
+      }
+      return;
+    }
+
+    if (pathname === '/api/v1/auth/logout' && req.method === 'POST') {
+      const token = getSessionTokenFromReq(req);
+      await db.revokeSession(token);
+      res.setHeader('Set-Cookie', buildSessionCookie('', { secure: isSecureCookieReq(req), clear: true }));
+      sendJsonHttp(res, 200, { ok: true });
+      return;
+    }
+
+    if (pathname === '/api/v1/users/me' && req.method === 'GET') {
+      const user = await db.getUserBySession(getSessionTokenFromReq(req));
+      if (!user) {
+        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Chưa đăng nhập.' });
+        return;
+      }
+      sendJsonHttp(res, 200, { user });
+      return;
+    }
+
+    if (pathname === '/api/v1/catalog' && req.method === 'GET') {
+      const user = await db.getUserBySession(getSessionTokenFromReq(req));
+      const items = await db.listCatalogForUser(user?.id || null);
+      sendJsonHttp(res, 200, { items });
+      return;
+    }
+
+    if (pathname === '/api/v1/wallet' && req.method === 'GET') {
+      const user = await db.getUserBySession(getSessionTokenFromReq(req));
+      if (!user) {
+        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập.' });
+        return;
+      }
+      const wallet = await db.getWalletWithTransactions(user.id);
+      sendJsonHttp(res, 200, wallet);
+      return;
+    }
+
+    if (pathname === '/api/v1/shop/purchases' && req.method === 'POST') {
+      const user = await db.getUserBySession(getSessionTokenFromReq(req));
+      if (!user) {
+        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập để mua vật phẩm.' });
+        return;
+      }
+      const data = await readJsonBody(req, res);
+      if (!data) return;
+      const idemKey = req.headers['idempotency-key'] || data.idempotencyKey;
+      try {
+        const receipt = await db.purchaseItem({ userId: user.id, itemId: data.itemId, idempotencyKey: idemKey });
+        logger.info('shop_purchase', { userId: user.id, itemId: receipt.itemId, duplicate: receipt.duplicate });
+        sendJsonHttp(res, receipt.duplicate ? 200 : 201, receipt);
+      } catch (err) {
+        if (err instanceof EconomyError) {
+          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
+        } else {
+          throw err;
+        }
+      }
+      return;
+    }
+
+    if (pathname === '/api/v1/inventory' && req.method === 'GET') {
+      const user = await db.getUserBySession(getSessionTokenFromReq(req));
+      if (!user) {
+        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập.' });
+        return;
+      }
+      const inv = await db.getInventoryForUser(user.id);
+      sendJsonHttp(res, 200, inv);
+      return;
+    }
+
+    if (pathname === '/api/v1/inventory/equip' && req.method === 'POST') {
+      const user = await db.getUserBySession(getSessionTokenFromReq(req));
+      if (!user) {
+        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập.' });
+        return;
+      }
+      const data = await readJsonBody(req, res);
+      if (!data) return;
+      try {
+        const equipped = await db.equipItem({ userId: user.id, itemId: data.itemId });
+        sendJsonHttp(res, 200, { equipped });
+      } catch (err) {
+        if (err instanceof EconomyError) {
+          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
+        } else {
+          throw err;
+        }
+      }
+      return;
+    }
+
     if (pathname === '/api/health') {
       sendJsonHttp(res, 200, {
         ok: true,
@@ -623,8 +850,16 @@ const server = http.createServer(async (req, res) => {
   } else if (ext) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
   }
-  res.writeHead(200, { 'Content-Type': mime });
-  fs.createReadStream(filePath).pipe(res);
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  const useGzip = COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/.test(acceptEnc);
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (useGzip) {
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Encoding': 'gzip' });
+    fs.createReadStream(filePath).pipe(zlib.createGzip({ level: 6 })).pipe(res);
+  } else {
+    res.writeHead(200, { 'Content-Type': mime });
+    fs.createReadStream(filePath).pipe(res);
+  }
 });
 
 // WebSocket Server at /ws (Origin check + maxPayload + heartbeat + rate limit)
@@ -729,6 +964,15 @@ wss.on('connection', (ws) => {
             return;
           }
         }
+        // Fallback: check persisted public waiting rooms in DB (e.g. after server restart!)
+        const dbWaiting = await db.listPublicWaitingRooms();
+        for (const wr of dbWaiting) {
+          const loaded = await getOrLoadRoom(wr.code);
+          if (loaded && loaded.status === 'waiting' && !loaded.blackPlayerId && !safeEqualString(loaded.whitePlayerId, playerKey)) {
+            await handleJoinRoom(ws, { playerKey, name, code: loaded.code });
+            return;
+          }
+        }
         // Otherwise join random queue AND create no orphan room yet
         randomQueue.push({
           ws,
@@ -744,6 +988,11 @@ wss.on('connection', (ws) => {
       } else if (type === 'make_move') {
         const room = activeRooms.get(ws.meta.roomCode);
         if (!room || room.status !== 'playing' || !isSocketSeatOwner(ws, room)) return;
+        // Idempotent duplicate protection: if client retried an already-applied move ply, resync safely
+        if (Number.isInteger(msg.expectedPly) && msg.expectedPly !== room.moves.length) {
+          sendJson(ws, { type: 'room_state', room: serializeRoom(room) });
+          return;
+        }
         if (room.chess.turn() !== ws.meta.color) {
           sendJson(ws, { type: 'error', message: 'Chưa tới lượt bạn!' });
           return;
@@ -832,6 +1081,7 @@ wss.on('connection', (ws) => {
           room.blackMs = room.timeLimitSec * 1000;
           room.lastTickAt = room.timeLimitSec > 0 ? Date.now() : null;
           room.rematchVotes = { w: false, b: false };
+          if (room.disconnectedAt) room.disconnectedAt = { w: null, b: null };
           room.lastActivityAt = Date.now();
           await db.resetRoomForRematch(room);
           if (room.sockets.w) sendJson(room.sockets.w, { type: 'room_joined', color: 'w', room: serializeRoom(room) });

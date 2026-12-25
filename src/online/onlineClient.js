@@ -7,6 +7,10 @@ export class OnlineClient {
     this.roomCode = null;
     this.myColor = null;
     this.connected = false;
+    this.manualDisconnect = false;
+    this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
+    this.maxReconnectAttempts = 6;
   }
 
   generateSecretToken() {
@@ -76,8 +80,23 @@ export class OnlineClient {
       let settled = false;
       ws.onopen = () => {
         this.connected = true;
+        this.manualDisconnect = false;
+        const wasReconnect = this.reconnectAttempts > 0;
+        this.reconnectAttempts = 0;
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
         settled = true;
-        this.handlers.onConnection?.(true);
+        this.handlers.onConnection?.(true, { reconnected: wasReconnect });
+        if (wasReconnect && this.roomCode) {
+          ws.send(JSON.stringify({
+            type: 'join_room',
+            code: this.roomCode,
+            playerToken: this.playerToken,
+            name: this.name || 'Kỳ thủ',
+          }));
+        }
         resolve();
       };
       ws.onerror = () => {
@@ -86,9 +105,15 @@ export class OnlineClient {
           reject(new Error('Không kết nối được máy chủ Online.'));
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         this.connected = false;
-        this.handlers.onConnection?.(false);
+        if (ev?.code === 4001) {
+          this.manualDisconnect = true;
+          this.handlers.onConnection?.(false, { replaced: true });
+          return;
+        }
+        this.handlers.onConnection?.(false, { reconnecting: Boolean(!this.manualDisconnect && this.roomCode) });
+        this.scheduleReconnect();
       };
       ws.onmessage = (ev) => {
         let msg;
@@ -119,7 +144,20 @@ export class OnlineClient {
     });
   }
 
+  scheduleReconnect() {
+    if (this.manualDisconnect || !this.roomCode || this.reconnectTimer) return;
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) return;
+    const delayMs = Math.min(15000, 1000 * Math.pow(2, this.reconnectAttempts));
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.manualDisconnect || !this.roomCode) return;
+      this.connect().catch(() => this.scheduleReconnect());
+    }, delayMs);
+  }
+
   async send(payload) {
+    this.manualDisconnect = false;
     await this.connect();
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ ...payload, playerToken: this.playerToken, name: this.name || 'Kỳ thủ' }));
@@ -142,8 +180,10 @@ export class OnlineClient {
     return this.send({ type: 'cancel_random' });
   }
 
-  makeMove(from, to, promotion = 'q') {
-    return this.send({ type: 'make_move', from, to, promotion });
+  makeMove(from, to, promotion = 'q', expectedPly = undefined) {
+    const payload = { type: 'make_move', from, to, promotion };
+    if (Number.isInteger(expectedPly)) payload.expectedPly = expectedPly;
+    return this.send(payload);
   }
 
   resign() {
@@ -155,11 +195,82 @@ export class OnlineClient {
   }
 
   leaveRoom() {
+    this.manualDisconnect = true;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.roomCode = null;
     this.myColor = null;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'leave_room', playerToken: this.playerToken }));
     }
+  }
+
+  async fetchJson(url, opts = {}) {
+    const r = await fetch(url, {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts,
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const err = new Error(data.message || data.error || 'Yêu cầu thất bại.');
+      err.code = data.error;
+      err.status = r.status;
+      throw err;
+    }
+    return data;
+  }
+
+  getMe() {
+    return this.fetchJson('/api/v1/users/me');
+  }
+
+  register({ username, password, displayName }) {
+    return this.fetchJson('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, displayName, guestPlayerToken: this.playerToken }),
+    });
+  }
+
+  login({ username, password }) {
+    return this.fetchJson('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+  }
+
+  logout() {
+    return this.fetchJson('/api/v1/auth/logout', { method: 'POST' });
+  }
+
+  getCatalog() {
+    return this.fetchJson('/api/v1/catalog');
+  }
+
+  getWallet() {
+    return this.fetchJson('/api/v1/wallet');
+  }
+
+  purchaseItem(itemId, idempotencyKey) {
+    return this.fetchJson('/api/v1/shop/purchases', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ itemId, idempotencyKey }),
+    });
+  }
+
+  getInventory() {
+    return this.fetchJson('/api/v1/inventory');
+  }
+
+  equipItem(itemId) {
+    return this.fetchJson('/api/v1/inventory/equip', {
+      method: 'POST',
+      body: JSON.stringify({ itemId }),
+    });
   }
 
   async listPublicRooms() {
