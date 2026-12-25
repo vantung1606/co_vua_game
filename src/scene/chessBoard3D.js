@@ -18,7 +18,6 @@ export class ChessBoard3D {
     this.scene = scene;
     this.group = new THREE.Group();
     this.tileMeshes = [];
-    this.tileMap = new Map();
     this.markerGroup = new THREE.Group();
     this.checkGroup = new THREE.Group();
     this.hintGroup = new THREE.Group();
@@ -36,6 +35,25 @@ export class ChessBoard3D {
     this.tileTextures = {};
     this.whiteGemMats = [];
     this.blackGemMats = [];
+
+    // Shared pooled marker & hint geometries/materials (prevents GPU leaks per click!)
+    this.selDotGeo = new THREE.CircleGeometry(0.22, 24);
+    this.selDotGeo.rotateX(-Math.PI / 2);
+    this.selHaloGeo = new THREE.RingGeometry(0.28, 0.36, 24);
+    this.selHaloGeo.rotateX(-Math.PI / 2);
+    this.selCapGeo = new THREE.RingGeometry(0.52, 0.72, 4);
+    this.selCapGeo.rotateX(-Math.PI / 2);
+    this.selCapGeo.rotateY(Math.PI / 4);
+    this.selCapInnerGeo = new THREE.RingGeometry(0.36, 0.44, 4);
+    this.selCapInnerGeo.rotateX(-Math.PI / 2);
+    this.selCapInnerGeo.rotateY(Math.PI / 4);
+    this.selDotMat = new THREE.MeshBasicMaterial({ color: this.dotColor, transparent: true, opacity: 0.92 });
+    this.selHaloMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.68 });
+    this.selCapMat = new THREE.MeshBasicMaterial({ color: this.captureColor, transparent: true, opacity: 0.96, side: THREE.DoubleSide });
+
+    this.hintRingGeo = new THREE.RingGeometry(0.45, 0.6, 28);
+    this.hintRingGeo.rotateX(-Math.PI / 2);
+    this.hintRingMat = new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.9, side: THREE.DoubleSide });
 
     this.build();
     this.group.add(this.lastMoveGroup, this.hintGroup, this.markerGroup, this.checkGroup);
@@ -292,6 +310,8 @@ export class ChessBoard3D {
     }
     this.lightMat.needsUpdate = true;
     this.darkMat.needsUpdate = true;
+    this.selDotMat.color.set(this.dotColor);
+    this.selCapMat.color.set(this.captureColor);
   }
 
   pointToSquare(worldPoint) {
@@ -316,35 +336,22 @@ export class ChessBoard3D {
     this.selectedRing.position.set(pos.x, 0.025, pos.z);
     this.selectedRing.visible = true;
 
-    const dotGeo = new THREE.CircleGeometry(0.22, 24);
-    dotGeo.rotateX(-Math.PI / 2);
-    const haloGeo = new THREE.RingGeometry(0.28, 0.36, 24);
-    haloGeo.rotateX(-Math.PI / 2);
-    // Double square/diamond corner frame for capture targets (shape differs from circular move dots!)
-    const capGeo = new THREE.RingGeometry(0.52, 0.72, 4);
-    capGeo.rotateX(-Math.PI / 2);
-    capGeo.rotateY(Math.PI / 4);
-    const capInnerGeo = new THREE.RingGeometry(0.36, 0.44, 4);
-    capInnerGeo.rotateX(-Math.PI / 2);
-    capInnerGeo.rotateY(Math.PI / 4);
-
-    const dotMat = new THREE.MeshBasicMaterial({ color: this.dotColor, transparent: true, opacity: 0.92 });
-    const haloMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.68 });
-    const capMat = new THREE.MeshBasicMaterial({ color: this.captureColor, transparent: true, opacity: 0.96, side: THREE.DoubleSide });
+    this.selDotMat.color.set(this.dotColor);
+    this.selCapMat.color.set(this.captureColor);
 
     for (const move of legalMoves) {
       const mPos = squareToWorldPos(move.to);
       if (move.captured) {
-        const ring = new THREE.Mesh(capGeo, capMat);
+        const ring = new THREE.Mesh(this.selCapGeo, this.selCapMat);
         ring.position.set(mPos.x, 0.028, mPos.z);
-        const inner = new THREE.Mesh(capInnerGeo, haloMat);
+        const inner = new THREE.Mesh(this.selCapInnerGeo, this.selHaloMat);
         inner.position.set(mPos.x, 0.030, mPos.z);
         this.markerGroup.add(ring, inner);
         this.captureRings.push(ring);
       } else {
-        const dot = new THREE.Mesh(dotGeo, dotMat);
+        const dot = new THREE.Mesh(this.selDotGeo, this.selDotMat);
         dot.position.set(mPos.x, 0.024, mPos.z);
-        const halo = new THREE.Mesh(haloGeo, haloMat);
+        const halo = new THREE.Mesh(this.selHaloGeo, this.selHaloMat);
         halo.position.set(mPos.x, 0.022, mPos.z);
         this.markerGroup.add(dot, halo);
         this.moveIndicators.push(halo);
@@ -353,12 +360,20 @@ export class ChessBoard3D {
   }
 
   setLastMove(from, to) {
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
     while (this.lastMoveGroup.children.length > 0) {
       const c = this.lastMoveGroup.children[0];
       c.traverse?.((m) => {
         if (m.isMesh) {
-          m.geometry?.dispose();
-          m.material?.dispose();
+          if (m.geometry && !disposedGeos.has(m.geometry)) {
+            disposedGeos.add(m.geometry);
+            m.geometry.dispose();
+          }
+          if (m.material && !disposedMats.has(m.material)) {
+            disposedMats.add(m.material);
+            m.material.dispose();
+          }
         }
       });
       this.lastMoveGroup.remove(c);
@@ -451,15 +466,35 @@ export class ChessBoard3D {
       this.hintGroup.remove(this.hintGroup.children[0]);
     }
     if (!from || !to) return;
-    const geo = new THREE.RingGeometry(0.45, 0.6, 28);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.9, side: THREE.DoubleSide });
     [from, to].forEach((sq) => {
       const p = squareToWorldPos(sq);
-      const m = new THREE.Mesh(geo, mat);
+      const m = new THREE.Mesh(this.hintRingGeo, this.hintRingMat);
       m.position.set(p.x, 0.035, p.z);
       this.hintGroup.add(m);
     });
+  }
+
+  dispose() {
+    this.clearSelection();
+    this.setHint(null, null);
+    this.setLastMove(null, null);
+    const geos = new Set([this.selDotGeo, this.selHaloGeo, this.selCapGeo, this.selCapInnerGeo, this.hintRingGeo]);
+    const mats = new Set([this.selDotMat, this.selHaloMat, this.selCapMat, this.hintRingMat]);
+    const texs = new Set(Object.values(this.tileTextures || {}));
+    this.group.traverse((obj) => {
+      if (!obj.isMesh) return;
+      if (obj.geometry) geos.add(obj.geometry);
+      const mList = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mList) {
+        if (!m) continue;
+        mats.add(m);
+        if (m.map) texs.add(m.map);
+      }
+    });
+    for (const g of geos) g?.dispose?.();
+    for (const m of mats) m?.dispose?.();
+    for (const t of texs) t?.dispose?.();
+    this.scene.remove(this.group);
   }
 
   update(time) {

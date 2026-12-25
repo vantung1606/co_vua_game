@@ -34,11 +34,14 @@ npm start
 - `NODE_ENV`: Đặt `production` khi triển khai.
 - `DATABASE_URL`: Chuỗi kết nối PostgreSQL. **Lưu ý:** Trong `NODE_ENV=production` hoặc khi `DATABASE_URL` được khai báo mà kết nối lỗi, server sẽ **fail-fast** (thoát mã lỗi `1`) thay vì rơi về file JSON cục bộ.
 - `DATABASE_SSL`: Đặt `false` nếu kết nối Postgres nội bộ không dùng TLS.
+- `DATABASE_CA_CERT`: (Tùy chọn) Chứng chỉ CA PEM để xác thực TLS PostgreSQL (`rejectUnauthorized: true` là mặc định).
+- `DATABASE_SSL_REJECT_UNAUTHORIZED`: Chỉ đặt `false` nếu endpoint Postgres dùng chứng chỉ self-signed chưa cấp CA (có log cảnh báo).
 - `ALLOWED_ORIGINS`: Danh sách origin cho phép CORS/WS, phân tách bằng dấu phẩy (cùng domain/same-origin luôn được phép).
+- `ROOM_FINISHED_TTL_MS` / `ROOM_WAITING_TTL_MS`: Thời gian giữ phòng không có socket trong RAM trước khi giải phóng (mặc định 5 phút / 15 phút; dữ liệu vẫn còn trong DB).
 - `DATA_DIR`: Ghi đè thư mục lưu trữ `local-json` khi dev/test (mặc định `./data`).
 - `ALLOW_JSON_FALLBACK`: Chỉ dùng ngoài production (`true`) nếu cố ý muốn fallback về JSON khi Postgres local chưa bật.
 
 ## Deploy lên Railway
-Repo chạy bằng multi-stage `Dockerfile` (`node:20-alpine` build `dist/` → `node:20-alpine` chạy `node server/index.js` phục vụ static + REST API + WebSocket `/ws` + PostgreSQL).
+Repo chạy bằng multi-stage `Dockerfile` (`node:20-alpine` build `dist/` → `node:20-alpine` chạy `node server/index.js` với user non-root `node`, `HEALTHCHECK` tới `/api/health`, phục vụ static + REST API + WebSocket `/ws` + PostgreSQL migrations có version).
 
-*(File cũ `nginx.conf.template` không còn được `Dockerfile` sử dụng.)*
+> **Lưu ý khi nâng cấp DB production có sẵn:** Trước khi chạy migration `002_integrity_indexes.sql`, kiểm tra không có bản ghi `(room_code, ply)` trùng trong `room_moves`. Ngoài ra nếu kết nối Railway Postgres báo lỗi TLS `self-signed certificate`, hãy cấp `DATABASE_CA_CERT` (hoặc tạm đặt `DATABASE_SSL_REJECT_UNAUTHORIZED=false` trong lúc chuyển đổi).

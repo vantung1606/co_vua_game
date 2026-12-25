@@ -29,6 +29,9 @@ const MAX_WS_PAYLOAD_BYTES = 16384;
 const MAX_WAITING_ROOMS_PER_PLAYER = 5;
 const HEARTBEAT_INTERVAL_MS = 30000;
 const WS_REPLACED_CLOSE_CODE = 4001;
+const ROOM_FINISHED_TTL_MS = Math.max(50, Number(process.env.ROOM_FINISHED_TTL_MS || 5 * 60 * 1000));
+const ROOM_WAITING_TTL_MS = Math.max(50, Number(process.env.ROOM_WAITING_TTL_MS || 15 * 60 * 1000));
+const CLOCK_INTERVAL_MS = Math.max(50, Number(process.env.CLOCK_INTERVAL_MS || 1000));
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -145,6 +148,8 @@ function createMemoryRoom({ code, visibility, timeLimitSec, timeIncSec, whitePla
     sockets: { w: null, b: null },
     rematchVotes: { w: false, b: false },
     createdAt: Date.now(),
+    lastActivityAt: Date.now(),
+    finishing: false,
   };
 }
 
@@ -191,7 +196,28 @@ function hydrateRoomFromDb({ room, moves }) {
     sockets: { w: null, b: null },
     rematchVotes: { w: false, b: false },
     createdAt: Date.now(),
+    lastActivityAt: Date.now(),
+    finishing: false,
   };
+}
+
+function evictStaleRooms(now = Date.now()) {
+  let evicted = 0;
+  for (const [code, room] of activeRooms.entries()) {
+    const hasOpenSocket =
+      (room.sockets.w && room.sockets.w.readyState === 1) ||
+      (room.sockets.b && room.sockets.b.readyState === 1);
+    if (hasOpenSocket || room.finishing) continue;
+    const idleMs = now - (room.lastActivityAt || room.createdAt || now);
+    if (room.status === 'finished' && idleMs >= ROOM_FINISHED_TTL_MS) {
+      activeRooms.delete(code);
+      evicted += 1;
+    } else if (room.status === 'waiting' && idleMs >= ROOM_WAITING_TTL_MS) {
+      activeRooms.delete(code);
+      evicted += 1;
+    }
+  }
+  return evicted;
 }
 
 function tickRoomClock(room, now = Date.now()) {
@@ -239,14 +265,28 @@ function broadcastRoom(room, payload) {
 }
 
 async function finishRoom(room, winnerColor, endReason) {
-  if (room.status === 'finished') return;
+  if (room.status === 'finished' || room.finishing) return;
+  const prev = {
+    status: room.status,
+    winnerColor: room.winnerColor,
+    endReason: room.endReason,
+    lastTickAt: room.lastTickAt,
+  };
+  room.finishing = true;
   room.status = 'finished';
   room.winnerColor = winnerColor;
   room.endReason = endReason;
   room.lastTickAt = null;
-  await db.updateRoom(room);
-  await db.recordMatchFinish({ room, pgn: room.chess.pgn(), totalMoves: room.moves.length });
-  broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
+  room.lastActivityAt = Date.now();
+  try {
+    await db.recordMatchFinish({ room, pgn: room.chess.pgn(), totalMoves: room.moves.length });
+    broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
+  } catch (err) {
+    Object.assign(room, prev);
+    throw err;
+  } finally {
+    room.finishing = false;
+  }
 }
 
 function removeFromQueue(ws) {
@@ -261,6 +301,7 @@ function detachSocketFromRoom(ws) {
   if (!room) return;
   if (room.sockets.w === ws) room.sockets.w = null;
   if (room.sockets.b === ws) room.sockets.b = null;
+  room.lastActivityAt = Date.now();
   ws.meta.roomCode = null;
   ws.meta.color = null;
   broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
@@ -303,6 +344,7 @@ function replaceSeatSocket(room, seat, newWs) {
     }
   }
   room.sockets[seat] = newWs;
+  room.lastActivityAt = Date.now();
 }
 
 async function createAndJoinRoom(ws, { playerKey, issuedToken = null, name, timeLimitSec, timeIncSec, visibility }) {
@@ -408,12 +450,13 @@ const clockInterval = setInterval(async () => {
     }
     roomPostLimiter.prune(now);
     wsMessageLimiter.prune(now);
+    evictStaleRooms(now);
   } catch (err) {
     console.error('[CLOCK TICK ERROR]', err);
   } finally {
     clockTickBusy = false;
   }
-}, 1000);
+}, CLOCK_INTERVAL_MS);
 
 // HTTP server serving REST API + built Vite dist/
 const server = http.createServer(async (req, res) => {
@@ -736,8 +779,13 @@ wss.on('connection', (ws) => {
           fenAfter: room.fen,
         };
         room.moves.push(entry);
-        await db.appendMove(room.code, entry);
-        await db.updateRoom(room);
+        room.lastActivityAt = Date.now();
+        try {
+          await db.recordMoveAndUpdateRoom(room.code, entry, room);
+        } catch (err) {
+          room.moves.pop();
+          throw err;
+        }
 
         broadcastRoom(room, {
           type: 'move_applied',
@@ -784,8 +832,8 @@ wss.on('connection', (ws) => {
           room.blackMs = room.timeLimitSec * 1000;
           room.lastTickAt = room.timeLimitSec > 0 ? Date.now() : null;
           room.rematchVotes = { w: false, b: false };
-          await db.clearRoomMoves(room.code);
-          await db.updateRoom(room);
+          room.lastActivityAt = Date.now();
+          await db.resetRoomForRematch(room);
           if (room.sockets.w) sendJson(room.sockets.w, { type: 'room_joined', color: 'w', room: serializeRoom(room) });
           if (room.sockets.b) sendJson(room.sockets.b, { type: 'room_joined', color: 'b', room: serializeRoom(room) });
         } else {

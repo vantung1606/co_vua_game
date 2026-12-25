@@ -669,5 +669,47 @@ export class BattleEffects {
     // Decay micro-shake
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.45);
   }
+
+  dispose() {
+    const clearGroupOrMesh = (obj) => {
+      if (!obj) return;
+      this.scene.remove(obj);
+      const seenGeo = new Set();
+      const seenMat = new Set();
+      obj.traverse?.((c) => {
+        if (!c.isMesh) return;
+        if (c.geometry && c.geometry !== this.dustGeo && c.geometry !== this.sparkGeo && c.geometry !== this.soulGeo && !seenGeo.has(c.geometry)) {
+          seenGeo.add(c.geometry);
+          c.geometry.dispose();
+        }
+        const mats = Array.isArray(c.material) ? c.material : [c.material];
+        for (const m of mats) {
+          if (m && !seenMat.has(m)) {
+            seenMat.add(m);
+            m.dispose();
+          }
+        }
+      });
+    };
+    for (const p of this.particles) clearGroupOrMesh(p.mesh);
+    for (const r of this.rings) clearGroupOrMesh(r.mesh);
+    for (const b of this.beams) clearGroupOrMesh(b.mesh);
+    for (const s of this.slashArcs) clearGroupOrMesh(s.mesh);
+    for (const pr of this.projectiles) clearGroupOrMesh(pr.group);
+    for (const pl of this.pillars) clearGroupOrMesh(pl.group);
+    for (const sg of this.sigils) clearGroupOrMesh(sg.group);
+    this.particles = [];
+    this.rings = [];
+    this.beams = [];
+    this.slashArcs = [];
+    this.projectiles = [];
+    this.pillars = [];
+    this.sigils = [];
+    this.dustGeo?.dispose();
+    this.sparkGeo?.dispose();
+    this.soulGeo?.dispose();
+    this.softTex?.dispose();
+    this.slashTex?.dispose();
+  }
 }
 

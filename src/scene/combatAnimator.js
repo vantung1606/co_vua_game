@@ -105,6 +105,21 @@ export class CombatAnimator {
     this.speedMode = 'cinematic'; // 'cinematic' | 'fast' | 'instant'
     this.activeTweens = [];
     this.activeTimers = [];
+    this.cancelledEpoch = 0;
+  }
+
+  cancelAll() {
+    this.cancelledEpoch += 1;
+    const tweens = this.activeTweens.splice(0, this.activeTweens.length);
+    for (const tw of tweens) {
+      tw.resolve?.(false);
+    }
+    const timers = this.activeTimers.splice(0, this.activeTimers.length);
+    for (const tm of timers) {
+      tm.resolve?.(false);
+    }
+    this.onBattleMood?.(false);
+    this.onBattleBanner?.(null);
   }
 
   getSpeedScale() {
@@ -137,7 +152,7 @@ export class CombatAnimator {
       tw.onStep(t);
       if (t >= 1) {
         this.activeTweens.splice(i, 1);
-        tw.resolve();
+        tw.resolve(true);
       }
     }
     for (let i = this.activeTimers.length - 1; i >= 0; i--) {
@@ -145,7 +160,7 @@ export class CombatAnimator {
       tm.elapsed += dt;
       if (tm.elapsed >= tm.dur) {
         this.activeTimers.splice(i, 1);
-        tm.resolve();
+        tm.resolve(true);
       }
     }
   }

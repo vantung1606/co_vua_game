@@ -4,11 +4,27 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 import { sanitizeLeaderboardPlayer, sanitizeMatchPublic } from './security.js';
+import { runMigrations } from './db/migrate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_DIR = path.join(__dirname, '..', 'data');
 
 const { Pool } = pg;
+
+export function resolvePgSslConfig(env = process.env) {
+  if (env.DATABASE_SSL === 'false') return false;
+  if (env.DATABASE_CA_CERT) {
+    return {
+      ca: env.DATABASE_CA_CERT.replace(/\\n/g, '\n'),
+      rejectUnauthorized: true,
+    };
+  }
+  if (env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'false') {
+    console.warn('[DB] TLS certificate verification disabled via DATABASE_SSL_REJECT_UNAUTHORIZED=false');
+    return { rejectUnauthorized: false };
+  }
+  return { rejectUnauthorized: true };
+}
 
 export class ChessDatabase {
   constructor() {
@@ -20,17 +36,32 @@ export class ChessDatabase {
     this.saveTimer = null;
   }
 
+  async withTransaction(fn) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async init() {
     if (this.mode === 'postgres') {
       try {
         this.pool = new Pool({
           connectionString: process.env.DATABASE_URL,
-          ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+          ssl: resolvePgSslConfig(process.env),
           max: 10,
         });
         await this.pool.query('SELECT 1');
-        await this.createPostgresSchema();
-        console.info('[DB] Connected to PostgreSQL and verified schema.');
+        const applied = await runMigrations(this.pool);
+        console.info(`[DB] Connected to PostgreSQL (migrations applied: ${applied.length}).`);
         return;
       } catch (err) {
         const allowFallback =
@@ -78,72 +109,7 @@ export class ChessDatabase {
   }
 
   async createPostgresSchema() {
-    await this.pool.query(`
-      CREATE TABLE IF NOT EXISTS players (
-        player_id VARCHAR(64) PRIMARY KEY,
-        display_name VARCHAR(48) NOT NULL,
-        wins INT NOT NULL DEFAULT 0,
-        losses INT NOT NULL DEFAULT 0,
-        draws INT NOT NULL DEFAULT 0,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-
-      CREATE TABLE IF NOT EXISTS rooms (
-        code VARCHAR(8) PRIMARY KEY,
-        status VARCHAR(16) NOT NULL DEFAULT 'waiting',
-        visibility VARCHAR(12) NOT NULL DEFAULT 'private',
-        time_limit_sec INT NOT NULL DEFAULT 600,
-        time_inc_sec INT NOT NULL DEFAULT 0,
-        fen TEXT NOT NULL,
-        turn VARCHAR(1) NOT NULL DEFAULT 'w',
-        white_player_id VARCHAR(64),
-        white_name VARCHAR(48),
-        black_player_id VARCHAR(64),
-        black_name VARCHAR(48),
-        white_ms INT NOT NULL DEFAULT 600000,
-        black_ms INT NOT NULL DEFAULT 600000,
-        last_tick_at BIGINT,
-        winner_color VARCHAR(1),
-        end_reason VARCHAR(32),
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_rooms_waiting_public
-        ON rooms (status, visibility, created_at DESC);
-
-      CREATE TABLE IF NOT EXISTS room_moves (
-        id BIGSERIAL PRIMARY KEY,
-        room_code VARCHAR(8) NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
-        ply INT NOT NULL,
-        color VARCHAR(1) NOT NULL,
-        from_sq VARCHAR(2) NOT NULL,
-        to_sq VARCHAR(2) NOT NULL,
-        promotion VARCHAR(1),
-        san VARCHAR(16) NOT NULL,
-        fen_after TEXT NOT NULL,
-        played_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_room_moves_code_ply
-        ON room_moves (room_code, ply);
-
-      CREATE TABLE IF NOT EXISTS match_history (
-        id BIGSERIAL PRIMARY KEY,
-        room_code VARCHAR(8) NOT NULL,
-        white_player_id VARCHAR(64),
-        white_name VARCHAR(48) NOT NULL,
-        black_player_id VARCHAR(64),
-        black_name VARCHAR(48) NOT NULL,
-        winner_color VARCHAR(1),
-        end_reason VARCHAR(32) NOT NULL,
-        total_moves INT NOT NULL DEFAULT 0,
-        pgn TEXT,
-        time_control VARCHAR(24),
-        finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-    `);
+    return runMigrations(this.pool);
   }
 
   scheduleJsonSave() {
@@ -236,25 +202,7 @@ export class ChessDatabase {
     this.scheduleJsonSave();
   }
 
-  async updateRoom(room) {
-    if (this.mode === 'postgres') {
-      await this.pool.query(
-        `UPDATE rooms SET
-          status=$2, visibility=$3, time_limit_sec=$4, time_inc_sec=$5, fen=$6, turn=$7,
-          white_player_id=$8, white_name=$9, black_player_id=$10, black_name=$11,
-          white_ms=$12, black_ms=$13, last_tick_at=$14, winner_color=$15, end_reason=$16,
-          updated_at=NOW()
-         WHERE code=$1`,
-        [
-          room.code, room.status, room.visibility, room.timeLimitSec, room.timeIncSec,
-          room.fen, room.turn, room.whitePlayerId, room.whiteName,
-          room.blackPlayerId, room.blackName, Math.max(0, Math.round(room.whiteMs)),
-          Math.max(0, Math.round(room.blackMs)), room.lastTickAt,
-          room.winnerColor || null, room.endReason || null,
-        ]
-      );
-      return;
-    }
+  applyUpdateRoomMemory(room) {
     const existing = this.store.rooms[room.code];
     if (!existing) return;
     Object.assign(existing, {
@@ -275,6 +223,75 @@ export class ChessDatabase {
       end_reason: room.endReason || null,
       updated_at: new Date().toISOString(),
     });
+  }
+
+  getUpdateRoomSql() {
+    return `UPDATE rooms SET
+      status=$2, visibility=$3, time_limit_sec=$4, time_inc_sec=$5, fen=$6, turn=$7,
+      white_player_id=$8, white_name=$9, black_player_id=$10, black_name=$11,
+      white_ms=$12, black_ms=$13, last_tick_at=$14, winner_color=$15, end_reason=$16,
+      updated_at=NOW()
+     WHERE code=$1`;
+  }
+
+  getUpdateRoomParams(room) {
+    return [
+      room.code, room.status, room.visibility, room.timeLimitSec, room.timeIncSec,
+      room.fen, room.turn, room.whitePlayerId, room.whiteName,
+      room.blackPlayerId, room.blackName, Math.max(0, Math.round(room.whiteMs)),
+      Math.max(0, Math.round(room.blackMs)), room.lastTickAt,
+      room.winnerColor || null, room.endReason || null,
+    ];
+  }
+
+  async updateRoom(room) {
+    if (this.mode === 'postgres') {
+      await this.pool.query(this.getUpdateRoomSql(), this.getUpdateRoomParams(room));
+      return;
+    }
+    this.applyUpdateRoomMemory(room);
+    this.scheduleJsonSave();
+  }
+
+  async recordMoveAndUpdateRoom(code, move, room) {
+    if (this.mode === 'postgres') {
+      await this.withTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO room_moves (room_code, ply, color, from_sq, to_sq, promotion, san, fen_after)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [code, move.ply, move.color, move.from, move.to, move.promotion || null, move.san, move.fenAfter]
+        );
+        await client.query(this.getUpdateRoomSql(), this.getUpdateRoomParams(room));
+      });
+      return;
+    }
+    if (!this.store.roomMoves[code]) this.store.roomMoves[code] = [];
+    this.store.roomMoves[code].push({
+      id: this.store.nextMoveId++,
+      room_code: code,
+      ply: move.ply,
+      color: move.color,
+      from_sq: move.from,
+      to_sq: move.to,
+      promotion: move.promotion || null,
+      san: move.san,
+      fen_after: move.fenAfter,
+      played_at: new Date().toISOString(),
+    });
+    this.applyUpdateRoomMemory(room);
+    this.scheduleJsonSave();
+  }
+
+  async resetRoomForRematch(room) {
+    if (this.mode === 'postgres') {
+      await this.withTransaction(async (client) => {
+        await client.query('DELETE FROM room_moves WHERE room_code=$1', [room.code]);
+        await client.query(this.getUpdateRoomSql(), this.getUpdateRoomParams(room));
+      });
+      return;
+    }
+    this.store.roomMoves[room.code] = [];
+    this.applyUpdateRoomMemory(room);
     this.scheduleJsonSave();
   }
 
@@ -354,42 +371,47 @@ export class ChessDatabase {
   }
 
   async recordMatchFinish({ room, pgn, totalMoves }) {
+    // Note: total_moves currently persists ply count (room.moves.length) for backward compatibility.
     const timeControl = room.timeLimitSec > 0
       ? `${Math.floor(room.timeLimitSec / 60)}+${room.timeIncSec}`
       : '∞';
 
     if (this.mode === 'postgres') {
-      await this.pool.query(
-        `INSERT INTO match_history (
-          room_code, white_player_id, white_name, black_player_id, black_name,
-          winner_color, end_reason, total_moves, pgn, time_control
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          room.code,
-          room.whitePlayerId || null,
-          room.whiteName || 'Anh Hùng',
-          room.blackPlayerId || null,
-          room.blackName || 'Quân Xương',
-          room.winnerColor || null,
-          room.endReason || 'FINISHED',
-          totalMoves,
-          pgn || '',
-          timeControl,
-        ]
-      );
-      if (room.winnerColor === 'w') {
-        if (room.whitePlayerId) await this.pool.query('UPDATE players SET wins = wins + 1 WHERE player_id=$1', [room.whitePlayerId]);
-        if (room.blackPlayerId) await this.pool.query('UPDATE players SET losses = losses + 1 WHERE player_id=$1', [room.blackPlayerId]);
-      } else if (room.winnerColor === 'b') {
-        if (room.blackPlayerId) await this.pool.query('UPDATE players SET wins = wins + 1 WHERE player_id=$1', [room.blackPlayerId]);
-        if (room.whitePlayerId) await this.pool.query('UPDATE players SET losses = losses + 1 WHERE player_id=$1', [room.whitePlayerId]);
-      } else {
-        if (room.whitePlayerId) await this.pool.query('UPDATE players SET draws = draws + 1 WHERE player_id=$1', [room.whitePlayerId]);
-        if (room.blackPlayerId) await this.pool.query('UPDATE players SET draws = draws + 1 WHERE player_id=$1', [room.blackPlayerId]);
-      }
+      await this.withTransaction(async (client) => {
+        await client.query(this.getUpdateRoomSql(), this.getUpdateRoomParams(room));
+        await client.query(
+          `INSERT INTO match_history (
+            room_code, white_player_id, white_name, black_player_id, black_name,
+            winner_color, end_reason, total_moves, pgn, time_control
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            room.code,
+            room.whitePlayerId || null,
+            room.whiteName || 'Anh Hùng',
+            room.blackPlayerId || null,
+            room.blackName || 'Quân Xương',
+            room.winnerColor || null,
+            room.endReason || 'FINISHED',
+            totalMoves,
+            pgn || '',
+            timeControl,
+          ]
+        );
+        if (room.winnerColor === 'w') {
+          if (room.whitePlayerId) await client.query('UPDATE players SET wins = wins + 1 WHERE player_id=$1', [room.whitePlayerId]);
+          if (room.blackPlayerId) await client.query('UPDATE players SET losses = losses + 1 WHERE player_id=$1', [room.blackPlayerId]);
+        } else if (room.winnerColor === 'b') {
+          if (room.blackPlayerId) await client.query('UPDATE players SET wins = wins + 1 WHERE player_id=$1', [room.blackPlayerId]);
+          if (room.whitePlayerId) await client.query('UPDATE players SET losses = losses + 1 WHERE player_id=$1', [room.whitePlayerId]);
+        } else {
+          if (room.whitePlayerId) await client.query('UPDATE players SET draws = draws + 1 WHERE player_id=$1', [room.whitePlayerId]);
+          if (room.blackPlayerId) await client.query('UPDATE players SET draws = draws + 1 WHERE player_id=$1', [room.blackPlayerId]);
+        }
+      });
       return;
     }
 
+    this.applyUpdateRoomMemory(room);
     this.store.matchHistory.unshift({
       id: this.store.nextMatchId++,
       room_code: room.code,

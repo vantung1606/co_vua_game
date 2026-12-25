@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview --port 4175",
     "start": "node server/index.js",
-    "test": "node --test tests/rules.test.js tests/security.test.js tests/server.integration.test.js"
+    "test": "node --test tests/rules.test.js tests/security.test.js tests/phase2.test.js tests/server.integration.test.js"
   },
   "dependencies": {
     "chess.js": "^1.0.0-beta.8",

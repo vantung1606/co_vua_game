@@ -11,6 +11,9 @@ import { GlbPieceManager } from './scene/glbLoader.js';
 import { BattleEffects } from './scene/battleEffects.js';
 import { CombatAnimator, updateWarriorIdle } from './scene/combatAnimator.js';
 import { OnlineClient } from './online/onlineClient.js';
+import { QUALITY_PRESETS, formatClock } from './core/formatters.js';
+import { loadPalettePref, loadQualityPref, loadTimePrefs, readStorage, writeStorage } from './ui/storage.js';
+import { renderLeaderboardHtml, renderMatchHistoryHtml, renderPublicRoomsHtml } from './ui/onlineView.js';
 
 // ---- Scene & Renderer ----
 const root = document.getElementById('canvas-root');
@@ -136,20 +139,10 @@ let onlineModalOpen = false;
 let waitingModalOpen = false;
 let pendingOnlineFinishRoom = null;
 let onlineMoveQueue = Promise.resolve();
+let gameEpoch = 0;
 let toastTimer = null;
-let showBadges = false;
-try {
-  showBadges = localStorage.getItem('steppe_chess_badges') === '1';
-} catch {
-  // Ignore storage restrictions
-}
-let autoFlipPvp = true;
-try {
-  const savedAutoFlip = localStorage.getItem('steppe_chess_auto_flip');
-  if (savedAutoFlip === '0') autoFlipPvp = false;
-} catch {
-  // Ignore storage restrictions
-}
+let showBadges = readStorage('steppe_chess_badges') === '1';
+let autoFlipPvp = readStorage('steppe_chess_auto_flip') !== '0';
 let flipped = false;
 let cameraPreset = 'tactical';
 let pendingPromotion = null; // { from, to }
@@ -157,36 +150,15 @@ let settingsOpen = false;
 let timeoutWinner = null; // 'w' | 'b' | null
 
 // Chess Clock State (seconds; 0 = unlimited)
-let timeLimitSec = 600;
-let timeIncSec = 0;
-try {
-  const savedMin = localStorage.getItem('steppe_chess_time_min');
-  const savedInc = localStorage.getItem('steppe_chess_time_inc');
-  if (savedMin !== null && Number.isFinite(Number(savedMin))) {
-    timeLimitSec = Math.max(0, Math.min(180, Math.floor(Number(savedMin)))) * 60;
-  }
-  if (savedInc !== null && Number.isFinite(Number(savedInc))) {
-    timeIncSec = Math.max(0, Math.min(60, Math.floor(Number(savedInc))));
-  }
-} catch {
-  // Ignore storage restrictions
-}
+let { timeLimitSec, timeIncSec } = loadTimePrefs();
 let clocks = { w: timeLimitSec, b: timeLimitSec };
 let lastClockText = { w: '', b: '' };
-
-function formatClock(sec) {
-  if (timeLimitSec <= 0) return '∞';
-  const s = Math.max(0, Math.ceil(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, '0')}`;
-}
 
 function updateClockUi(force = false) {
   for (const side of ['w', 'b']) {
     const el = document.getElementById(side === 'w' ? 'clock-white' : 'clock-black');
     if (!el) continue;
-    const text = formatClock(clocks[side]);
+    const text = formatClock(clocks[side], timeLimitSec);
     if (force || text !== lastClockText[side]) {
       el.textContent = text;
       lastClockText[side] = text;
@@ -224,15 +196,7 @@ function handleTimeout(loser) {
 }
 
 // Colorblind-safe Palette Mode
-let paletteMode = 'colorblind';
-try {
-  const savedPal = localStorage.getItem('steppe_chess_palette');
-  if (savedPal === 'colorblind' || savedPal === 'mono' || savedPal === 'classic') {
-    paletteMode = savedPal;
-  }
-} catch {
-  // Ignore storage restrictions
-}
+let paletteMode = loadPalettePref();
 
 function updatePieceHint(piece = null, square = null, moveCount = null) {
   const box = document.getElementById('piece-hint');
@@ -272,15 +236,6 @@ function showToast(msg, ms = 2600) {
     el.classList.add('hidden');
     toastTimer = null;
   }, ms);
-}
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function isUiBlocked() {
@@ -341,11 +296,7 @@ function spawnPiecesFromBoard() {
 
 function setBadgesVisible(visible) {
   showBadges = visible;
-  try {
-    localStorage.setItem('steppe_chess_badges', visible ? '1' : '0');
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_badges', visible ? '1' : '0');
   for (const mesh of pieceMeshes.values()) {
     if (mesh.userData.badge && !mesh.userData.fallen) {
       mesh.userData.badge.visible = visible;
@@ -360,11 +311,7 @@ function setBadgesVisible(visible) {
 
 function applyPalette(mode) {
   paletteMode = mode === 'mono' || mode === 'classic' ? mode : 'colorblind';
-  try {
-    localStorage.setItem('steppe_chess_palette', paletteMode);
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_palette', paletteMode);
   document.body.dataset.palette = paletteMode;
   glbManager.setPalette(paletteMode, pieceMeshes);
   board3D.setPalette(paletteMode);
@@ -457,11 +404,7 @@ function cancelPendingFlip() {
 
 function setAutoFlipPvp(enabled) {
   autoFlipPvp = Boolean(enabled);
-  try {
-    localStorage.setItem('steppe_chess_auto_flip', autoFlipPvp ? '1' : '0');
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_auto_flip', autoFlipPvp ? '1' : '0');
   const btn = document.getElementById('btn-auto-flip');
   if (btn) {
     btn.textContent = autoFlipPvp ? 'Bật' : 'Tắt';
@@ -562,6 +505,7 @@ function setCameraPreset(preset) {
 // ---- Execute Legal Move with Full 3D Choreography ----
 async function executeMove(from, to, promotion = 'q') {
   if (busy) return;
+  const epoch = gameEpoch;
   const preMovePiece = rules.getPieceAt(from);
   if (!preMovePiece) return;
 
@@ -593,16 +537,19 @@ async function executeMove(from, to, promotion = 'q') {
     const atkName = PIECE_LABELS[move.piece].name;
     const defName = PIECE_LABELS[move.captured].name;
     await animator.playBattleCapture(attackerMesh, defenderMesh, fromPos, squareToWorldPos(capturedSquare), atkName, defName);
+    if (epoch !== gameEpoch) return;
     glbManager.disposePiece(defenderMesh);
     piecesGroup.remove(defenderMesh);
     pieceMeshes.delete(capturedSquare);
     // If en passant, slide attacker cleanly into actual destination square `to`
     if (capturedSquare !== to) {
       await animator.walkTo(attackerMesh, squareToWorldPos(capturedSquare), toPos, 200, 0.04);
+      if (epoch !== gameEpoch) return;
       attackerMesh.position.copy(toPos);
     }
   } else if (attackerMesh) {
     await animator.playMove(attackerMesh, fromPos, toPos);
+    if (epoch !== gameEpoch) return;
   }
 
   pieceMeshes.delete(from);
@@ -620,6 +567,7 @@ async function executeMove(from, to, promotion = 'q') {
     const rookMesh = pieceMeshes.get(rookFrom);
     if (rookMesh) {
       await animator.playMove(rookMesh, squareToWorldPos(rookFrom), squareToWorldPos(rookTo));
+      if (epoch !== gameEpoch) return;
       pieceMeshes.delete(rookFrom);
       rookMesh.position.copy(squareToWorldPos(rookTo));
       rookMesh.userData.square = rookTo;
@@ -659,6 +607,7 @@ async function executeMove(from, to, promotion = 'q') {
     if (defeatedKing) {
       camGoalTarget = defeatedKing.position.clone().add(new THREE.Vector3(0, 1.0, 0));
       await animator.playKingDefeat(defeatedKing);
+      if (epoch !== gameEpoch) return;
     }
     busy = false;
     if (gameMode === 'online') {
@@ -967,11 +916,6 @@ function setOnlineStatus(msg, isError = false) {
   el.style.color = isError ? '#fda4af' : '';
 }
 
-function formatTimeLimitLabel(sec, inc = 0) {
-  if (!sec || sec <= 0) return '∞';
-  return `${Math.round(sec / 60)}p${inc > 0 ? `+${inc}` : ''}`;
-}
-
 async function copyRoomInvite(code) {
   if (!code) return;
   const link = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
@@ -990,6 +934,8 @@ async function copyRoomInvite(code) {
 }
 
 function hydrateOnlineRoomState(room, color) {
+  gameEpoch += 1;
+  animator.cancelAll();
   cancelPendingFlip();
   camArc = null;
   pendingOnlineFinishRoom = null;
@@ -1119,23 +1065,7 @@ async function refreshPublicRooms() {
   listEl.innerHTML = '<div class="setting-hint">Đang tải danh sách phòng...</div>';
   try {
     const data = await online.listPublicRooms();
-    const rooms = data.rooms || [];
-    if (rooms.length === 0) {
-      listEl.innerHTML = '<div class="setting-hint">Chưa có phòng công khai nào đang chờ. Hãy bấm Tạo Phòng ở tab Chơi ngay!</div>';
-      return;
-    }
-    listEl.innerHTML = rooms
-      .map(
-        (r) => `
-        <div class="online-row">
-          <div>
-            <strong>${escapeHtml(r.white_name || 'Kỳ thủ')} · ${escapeHtml(r.code)}</strong>
-            <small>⏱ ${formatTimeLimitLabel(r.time_limit_sec, r.time_inc_sec)} · Đang chờ đối thủ</small>
-          </div>
-          <button class="mini-pill" data-join-room="${escapeHtml(r.code)}">Vào</button>
-        </div>`
-      )
-      .join('');
+    listEl.innerHTML = renderPublicRoomsHtml(data.rooms || []);
     listEl.querySelectorAll('[data-join-room]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const name = document.getElementById('input-player-name')?.value?.trim() || 'Kỳ thủ';
@@ -1144,7 +1074,7 @@ async function refreshPublicRooms() {
       });
     });
   } catch (err) {
-    listEl.innerHTML = `<div class="setting-hint">${escapeHtml(err.message || 'Không tải được phòng.')}</div>`;
+    listEl.textContent = err.message || 'Không tải được phòng.';
   }
 }
 
@@ -1154,34 +1084,9 @@ async function refreshMatchHistory() {
   listEl.innerHTML = '<div class="setting-hint">Đang tải lịch sử đấu...</div>';
   try {
     const data = await online.listRecentMatches();
-    const matches = data.matches || [];
-    if (matches.length === 0) {
-      listEl.innerHTML = '<div class="setting-hint">Chưa có trận đấu online nào được lưu.</div>';
-      return;
-    }
-    const reasonMap = {
-      CHECKMATE: 'Chiếu hết',
-      RESIGN: 'Đầu hàng',
-      TIMEOUT: 'Hết giờ',
-      STALEMATE: 'Bế tắc',
-      DRAW: 'Hòa cờ',
-    };
-    listEl.innerHTML = matches
-      .map((m) => {
-        const result = m.winner_color === 'w' ? 'Trắng thắng' : m.winner_color === 'b' ? 'Đen thắng' : 'Hòa';
-        const reason = reasonMap[m.end_reason] || m.end_reason || 'Kết thúc';
-        return `
-        <div class="online-row">
-          <div>
-            <strong>${escapeHtml(m.white_name)} vs ${escapeHtml(m.black_name)}</strong>
-            <small>${escapeHtml(result)} (${escapeHtml(reason)}) · ${Number(m.total_moves) || 0} nước · Phòng ${escapeHtml(m.room_code)}</small>
-          </div>
-          <span class="mini-pill">${escapeHtml(m.time_control || '∞')}</span>
-        </div>`;
-      })
-      .join('');
+    listEl.innerHTML = renderMatchHistoryHtml(data.matches || []);
   } catch (err) {
-    listEl.innerHTML = `<div class="setting-hint">${escapeHtml(err.message || 'Không tải được lịch sử.')}</div>`;
+    listEl.textContent = err.message || 'Không tải được lịch sử.';
   }
 }
 
@@ -1191,29 +1096,9 @@ async function refreshLeaderboard() {
   listEl.innerHTML = '<div class="setting-hint">Đang tải bảng xếp hạng...</div>';
   try {
     const data = await online.getLeaderboard();
-    const players = data.players || [];
-    if (players.length === 0) {
-      listEl.innerHTML = '<div class="setting-hint">Chưa có kỳ thủ nào hoàn tất ván đấu.</div>';
-      return;
-    }
-    listEl.innerHTML = players
-      .map((p, idx) => {
-        const wins = Number(p.wins) || 0;
-        const draws = Number(p.draws) || 0;
-        const losses = Number(p.losses) || 0;
-        const pts = wins * 3 + draws;
-        return `
-        <div class="online-row">
-          <div>
-            <strong>#${idx + 1} ${escapeHtml(p.display_name || 'Kỳ thủ')}</strong>
-            <small>Thắng ${wins} · Hòa ${draws} · Thua ${losses}</small>
-          </div>
-          <span class="mini-pill">${pts} điểm</span>
-        </div>`;
-      })
-      .join('');
+    listEl.innerHTML = renderLeaderboardHtml(data.players || []);
   } catch (err) {
-    listEl.innerHTML = `<div class="setting-hint">${escapeHtml(err.message || 'Không tải được xếp hạng.')}</div>`;
+    listEl.textContent = err.message || 'Không tải được xếp hạng.';
   }
 }
 
@@ -1453,8 +1338,11 @@ function startGame() {
     openOnlineModal('play');
     return;
   }
+  gameEpoch += 1;
+  animator.cancelAll();
   cancelPendingFlip();
   finishOpeningIntro();
+  busy = false;
   camArc = null;
   onlineRoom = null;
   myOnlineColor = null;
@@ -1496,12 +1384,8 @@ function syncTimeButtons() {
 function setTimeControl(totalSec, incSec = timeIncSec, resetNow = true) {
   timeLimitSec = Math.max(0, Math.min(180 * 60, Math.floor(totalSec)));
   timeIncSec = Math.max(0, Math.min(60, Math.floor(incSec)));
-  try {
-    localStorage.setItem('steppe_chess_time_min', String(Math.floor(timeLimitSec / 60)));
-    localStorage.setItem('steppe_chess_time_inc', String(timeIncSec));
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_time_min', Math.floor(timeLimitSec / 60));
+  writeStorage('steppe_chess_time_inc', timeIncSec);
   syncTimeButtons();
   if (resetNow) {
     resetClocks();
@@ -1545,32 +1429,16 @@ function applySpeed(mode) {
   document.querySelectorAll('[data-set-speed]').forEach((b) => b.classList.toggle('active', b.dataset.setSpeed === mode));
 }
 
-const QUALITY_ORDER = ['smooth', 'balanced', 'high'];
-const QUALITY_PRESETS = {
-  smooth: { label: 'Mượt', maxDpr: 1.0, minDpr: 0.85, shadows: false, shadowSize: 512, soft: false, throttle: true },
-  balanced: { label: 'Cân bằng', maxDpr: 1.5, minDpr: 1.0, shadows: true, shadowSize: 1024, soft: false, throttle: true },
-  high: { label: 'Cao', maxDpr: 2.0, minDpr: 1.35, shadows: true, shadowSize: 2048, soft: true, throttle: false },
-};
 let activeDpr = 1.0;
 let fpsWindowTime = 0;
 let fpsWindowFrames = 0;
 let highFpsStreak = 0;
-let qualityLevel = 'balanced';
-try {
-  const savedQuality = localStorage.getItem('steppe_chess_quality');
-  if (savedQuality && QUALITY_PRESETS[savedQuality]) qualityLevel = savedQuality;
-} catch {
-  // Ignore storage restrictions
-}
+let qualityLevel = loadQualityPref(QUALITY_PRESETS);
 
 function applyQuality(level) {
   const cfg = QUALITY_PRESETS[level] || QUALITY_PRESETS.balanced;
   qualityLevel = QUALITY_PRESETS[level] ? level : 'balanced';
-  try {
-    localStorage.setItem('steppe_chess_quality', qualityLevel);
-  } catch {
-    // Ignore storage restrictions
-  }
+  writeStorage('steppe_chess_quality', qualityLevel);
 
   const prevShadows = renderer.shadowMap.enabled;
   const targetType = cfg.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
@@ -1673,6 +1541,9 @@ document.getElementById('btn-apply-time').addEventListener('click', () => {
 });
 
 function returnToMainMenu() {
+  gameEpoch += 1;
+  animator.cancelAll();
+  busy = false;
   cancelPendingFlip();
   finishOpeningIntro();
   closeDrawer();
@@ -1768,6 +1639,8 @@ function handleUndoAction() {
     return;
   }
   if (busy) return;
+  gameEpoch += 1;
+  animator.cancelAll();
   orbitVictory = false;
   timeoutWinner = null;
   document.getElementById('gameover-modal').classList.add('hidden');

@@ -81,6 +81,11 @@ steppe_chess/
 
 ### Phase 2 — Tách module dần + Migration có version + Dọn nợ kỹ thuật
 - **Mục tiêu:** Đưa codebase về trạng thái dễ mở rộng và an toàn dữ liệu trước khi xây Tài khoản & Shop.
+- **Trạng thái hiện tại (2026-12-25):** **`Tested` / `Verified` cục bộ trên nhánh `phase-2-architecture-migrations`** (chưa push/deploy; migration mới test bằng fake transactional PG pool, chưa chạy trên Postgres thật).
+  - `npm test`: **23/23 pass** (`2.98s`), gồm test migration/rollback, SQL transaction, TLS default strict, `activeRooms` eviction (`1 -> 0`), formatters/XSS escaping.
+  - `npm run build`: **pass** (`4.58s`, `index-Soe6QmHm.js` `859.16 kB` / gzip `231.80 kB`).
+  - `npm audit --audit-level=high`: **0 vulnerabilities**.
+  - Lưu ý còn lại: tách sâu HUD/Lobby/GameController khỏi `src/main.js` tiếp tục khi vào Phase 3/5; `public/models/references/` & `warriorFactory.js` chưa di chuyển/xóa chờ xác nhận.
 - **Các task nhỏ:**
   1. Dựng runner migration (`server/db/migrations/001_initial.sql`, bảng `schema_migrations`), kiểm thử trên DB local/staging (tuyệt đối không thử trên production).
   2. Bọc SQL transaction cho `recordMatchFinish()` (`DB-P1-01`) và `make_move`/`rematch`; bổ sung `UNIQUE (room_code, ply)` và index cần thiết; làm rõ cột `total_moves` vs `total_plies`.

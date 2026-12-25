@@ -382,5 +382,19 @@ export class SoundEngine {
       // Ignore audio errors
     }
   }
+
+  dispose() {
+    try {
+      this.windNode?.stop?.();
+    } catch {
+      // Already stopped
+    }
+    this.windNode = null;
+    this.windGain = null;
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+  }
 }
 
