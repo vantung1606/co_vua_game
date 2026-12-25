@@ -1192,7 +1192,7 @@ function closeDrawer() {
   document.getElementById('mobile-drawer-backdrop')?.classList.add('hidden');
 }
 
-// ---- Cinematic Opening Deployment ("Ra Quân" Entrance, Skippable!) ----
+// ---- Fierce Two-Act Opening Deployment: King Sword-Raise Command -> Full-Army Charge! (Skippable!) ----
 function easeOutBackSoft(t) {
   const c1 = 1.15;
   const c3 = c1 + 1;
@@ -1212,6 +1212,7 @@ function finishOpeningIntro() {
       f.scale.set(1, 1, 1);
       f.position.y = 0;
     }
+    if (it.mesh.userData.isGlb) glbManager.playAction(it.mesh, 'idle', 0.16);
   }
   openingIntro = null;
   busy = false;
@@ -1224,37 +1225,68 @@ function startOpeningIntro() {
   if (rules.getHistory().length > 0) return;
   finishOpeningIntro();
   const items = [];
+  const kings = [];
   for (const [sq, mesh] of pieceMeshes.entries()) {
     const piece = rules.getPieceAt(sq);
     if (!piece) continue;
     const endPos = squareToWorldPos(sq);
-    const fileIdx = sq.charCodeAt(0) - 97; // 0..7
+    const fileIdx = sq.charCodeAt(0) - 97;
     const centerBias = Math.abs(fileIdx - 3.5);
     const zSign = piece.color === 'w' ? 1 : -1;
-    // Stream out cleanly from each side's castle causeway!
-    const gateSpread = piece.type === 'p' ? 0.58 : piece.type === 'k' || piece.type === 'q' ? 0.45 : 0.72;
-    const startPos = new THREE.Vector3(endPos.x * gateSpread, 0, zSign * 11.4);
-    const isRoyal = piece.type === 'k' || piece.type === 'q';
-    const isHeavy = piece.type === 'r';
+    const baseYaw = piece.color === 'w' ? 0 : Math.PI;
+    const isKing = piece.type === 'k';
+    const isQueen = piece.type === 'q';
     const isKnight = piece.type === 'n';
+    const isRook = piece.type === 'r';
     const isBishop = piece.type === 'b';
+
+    if (isKing) {
+      // Kings stride boldly RIGHT into the open edge of the board (clear of bottom dock!) to raise swords & command!
+      const cmdPos = new THREE.Vector3(endPos.x, 0, zSign * 5.0);
+      mesh.position.copy(cmdPos);
+      mesh.scale.set(1.22, 1.22, 1.22);
+      const facing = mesh.userData.facing;
+      if (facing) {
+        facing.rotation.set(0.14, baseYaw, 0);
+      }
+      if (mesh.userData.isGlb) glbManager.playAction(mesh, 'cheer', 0.06);
+      const cmdColor = piece.color === 'w' ? '#fde047' : '#ff7b1c';
+      // Crisp glowing aura ring + outward sparks + side blade glint (NO thick pillar blocking the King!)
+      effects.spawnRuneSigil(cmdPos, cmdColor, 2.1, 1.15);
+      effects.spawnShockwave(cmdPos, cmdColor, 2.8);
+      effects.spawnSparks(cmdPos.clone().add(new THREE.Vector3(piece.color === 'w' ? 0.55 : -0.55, 2.0, 0)), cmdColor, 22);
+      kings.push({ mesh, color: piece.color, cmdPos, endPos, baseYaw, cmdColor });
+      items.push({
+        mesh, type: 'k', color: piece.color, startPos: cmdPos, endPos,
+        delay: 1.06, dur: 0.56, hop: 0.24, baseYaw, isKing: true, landed: false, started: true, lastDust: 0,
+      });
+      continue;
+    }
+
+    // All other 30 warriors wait poised at the castle gate, ready to storm forward on the King's signal!
+    const gateSpread = piece.type === 'p' ? 0.62 : isQueen ? 0.52 : 0.76;
+    const startPos = new THREE.Vector3(endPos.x * gateSpread, 0, zSign * 11.6);
     const delay =
       piece.type === 'p'
-        ? 0.04 + centerBias * 0.075
-        : isRoyal
-          ? 0.88
-          : 0.42 + (3.5 - centerBias) * 0.07;
-    const dur = isRoyal ? 0.84 : isKnight ? 0.66 : isHeavy ? 0.70 : 0.60;
-    const hop = isKnight ? 1.15 : isRoyal ? 0.32 : isBishop ? 0.48 : piece.type === 'p' ? 0.36 : 0.24;
-    const baseYaw = piece.color === 'w' ? 0 : Math.PI;
+        ? 0.92 + centerBias * 0.055
+        : isQueen
+          ? 1.18
+          : 1.12 + (3.5 - centerBias) * 0.05;
+    const dur = isQueen ? 0.58 : isKnight ? 0.54 : isRook ? 0.58 : 0.48;
+    const hop = isKnight ? 1.25 : isQueen ? 0.52 : isBishop ? 0.56 : piece.type === 'p' ? 0.44 : 0.30;
     mesh.position.copy(startPos);
     mesh.scale.set(0.01, 0.01, 0.01);
-    items.push({ mesh, type: piece.type, color: piece.color, startPos, endPos, delay, dur, hop, baseYaw, landed: false, started: false });
+    items.push({
+      mesh, type: piece.type, color: piece.color, startPos, endPos,
+      delay, dur, hop, baseYaw, isKing: false, landed: false, started: false, lastDust: 0,
+    });
   }
-  openingIntro = { elapsed: 0, total: 2.02, items, hoofPlayed: false, royalPlayed: false };
+
+  openingIntro = { elapsed: 0, total: 2.38, items, kings, slashPlayed: false, hoofPlayed: false };
   busy = true;
+  battleMoodActive = true; // Dramatic dimmed spotlight while Kings raise their swords!
   if (battleBannerEl) {
-    battleBannerEl.textContent = '⚔ XUẤT QUÂN!';
+    battleBannerEl.textContent = '👑 QUỐC VƯƠNG HẠ LỆNH!';
     battleBannerEl.classList.remove('hidden');
   }
   sound.playBattleStartDrum();
@@ -1265,17 +1297,47 @@ function updateOpeningIntro(dt) {
   if (!openingIntro) return;
   openingIntro.elapsed += dt;
   const eTime = openingIntro.elapsed;
-  if (!openingIntro.hoofPlayed && eTime >= 0.44) {
+
+  // ACT 1: Kings roar skyward with raised swords & golden aura (0.00 -> 0.88s)
+  if (eTime < 0.88) {
+    const pulse = Math.sin(Math.min(1, eTime / 0.88) * Math.PI);
+    for (const k of openingIntro.kings) {
+      k.mesh.position.y = pulse * 0.34;
+      const sc = 1.12 + pulse * 0.14;
+      k.mesh.scale.set(sc, sc, sc);
+      if (k.mesh.userData.facing) {
+        k.mesh.userData.facing.rotation.set(0.18 * pulse, k.baseYaw, 0);
+      }
+    }
+  }
+
+  // COMMAND SLASH DROP at 0.88s -> Sunlight blasts bright & ENTIRE ARMY STORMS FORWARD!
+  if (!openingIntro.slashPlayed && eTime >= 0.88) {
+    openingIntro.slashPlayed = true;
+    battleMoodActive = false;
+    effects.addShake(0.32);
+    sound.playChargeRoar();
+    if (battleBannerEl) battleBannerEl.textContent = '⚔ TOÀN QUÂN XUNG TRẬN!';
+    for (const k of openingIntro.kings) {
+      k.mesh.position.y = 0;
+      if (k.mesh.userData.isGlb) glbManager.playAction(k.mesh, 'attack', 0.06);
+      const fwd = k.cmdPos.clone().add(new THREE.Vector3(0, 1.15, k.color === 'w' ? -0.9 : 0.9));
+      effects.spawnSlashArc(fwd, k.baseYaw, k.cmdColor, 2.25);
+      effects.spawnShockwave(k.cmdPos, k.cmdColor, 3.8);
+      effects.spawnDust(k.cmdPos, 14, 0.85);
+    }
+  }
+
+  if (!openingIntro.hoofPlayed && eTime >= 1.18) {
     openingIntro.hoofPlayed = true;
     sound.playHoofGallop();
   }
-  if (!openingIntro.royalPlayed && eTime >= 0.92) {
-    openingIntro.royalPlayed = true;
-    effects.addShake(0.14);
-  }
+
+  // ACT 2: Fierce charging sprint & aggressive slam landings!
   for (const it of openingIntro.items) {
     const u = (eTime - it.delay) / it.dur;
     const facing = it.mesh.userData.facing;
+    if (it.isKing && u <= 0) continue;
     if (u <= 0) {
       it.mesh.position.copy(it.startPos);
       it.mesh.scale.set(0.01, 0.01, 0.01);
@@ -1284,9 +1346,8 @@ function updateOpeningIntro(dt) {
     if (!it.started) {
       it.started = true;
       it.mesh.scale.set(1, 1, 1);
-      if (it.type === 'n' || it.type === 'r' || it.type === 'k' || it.type === 'q') {
-        effects.spawnDust(it.startPos, 4, 0.35);
-      }
+      if (it.mesh.userData.isGlb) glbManager.playAction(it.mesh, 'move', 0.08);
+      effects.spawnDust(it.startPos, it.type === 'p' ? 3 : 6, 0.45);
     }
     if (u >= 1) {
       if (!it.landed) {
@@ -1298,30 +1359,42 @@ function updateOpeningIntro(dt) {
           facing.scale.set(1, 1, 1);
           facing.position.y = 0;
         }
+        if (it.mesh.userData.isGlb) glbManager.playAction(it.mesh, 'idle', 0.16);
         const palColor = it.mesh.userData.palette?.magic || (it.color === 'w' ? '#38bdf8' : '#f97316');
         if (it.type === 'k' || it.type === 'q') {
-          effects.spawnShockwave(it.endPos, it.type === 'k' ? '#fde047' : palColor, 2.3);
-          effects.spawnSparks(it.endPos.clone().add(new THREE.Vector3(0, 0.65, 0)), it.type === 'k' ? '#fde047' : palColor, 12);
-        } else if (it.type === 'r' || it.type === 'n') {
-          effects.spawnDust(it.endPos, 6, 0.42);
+          effects.spawnShockwave(it.endPos, it.type === 'k' ? '#fde047' : palColor, 2.6);
+          effects.spawnSparks(it.endPos.clone().add(new THREE.Vector3(0, 0.7, 0)), it.type === 'k' ? '#fde047' : palColor, 16);
+        } else if (it.type === 'r') {
+          effects.spawnShockwave(it.endPos, palColor, 1.9);
+          effects.spawnDust(it.endPos, 10, 0.65);
+          effects.addShake(0.09);
+        } else if (it.type === 'n') {
+          effects.spawnDust(it.endPos, 9, 0.58);
+          effects.addShake(0.06);
         } else if (it.type === 'b') {
-          effects.spawnSparks(it.endPos.clone().add(new THREE.Vector3(0, 0.45, 0)), palColor, 7);
+          effects.spawnSparks(it.endPos.clone().add(new THREE.Vector3(0, 0.5, 0)), palColor, 9);
         } else {
-          effects.spawnDust(it.endPos, 3, 0.25);
+          effects.spawnDust(it.endPos, 5, 0.36);
         }
       }
       continue;
     }
     const eased = 1 - Math.pow(1 - u, 3);
-    const sc = Math.min(1, easeOutBackSoft(Math.min(1, u * 3.2)));
+    const sc = it.isKing ? THREE.MathUtils.lerp(1.22, 1.0, eased) : Math.min(1, easeOutBackSoft(Math.min(1, u * 3.6)));
     it.mesh.scale.set(sc, sc, sc);
     it.mesh.position.lerpVectors(it.startPos, it.endPos, eased);
-    const bounces = it.type === 'p' ? 3 : it.type === 'n' ? 1 : it.type === 'r' ? 2 : 1;
-    it.mesh.position.y = Math.abs(Math.sin(u * Math.PI * bounces)) * it.hop * (1 - u * 0.22);
+    const bounces = it.type === 'p' ? 2 : it.type === 'r' ? 2 : 1;
+    it.mesh.position.y = Math.abs(Math.sin(u * Math.PI * bounces)) * it.hop * (1 - u * 0.16);
     if (facing) {
-      facing.rotation.x = -0.14 * (1 - u);
-      facing.rotation.z = Math.sin(u * Math.PI * bounces * 2) * (it.type === 'p' ? 0.12 : 0.06) * (1 - u);
+      // Aggressive forward sprint lean (or proud march-back for Kings)!
+      facing.rotation.x = it.isKing ? 0.08 * (1 - u) : -0.26 * (1 - u * 0.55);
+      facing.rotation.z = Math.sin(u * Math.PI * bounces * 2) * (it.type === 'p' ? 0.13 : 0.07) * (1 - u);
       facing.rotation.y = it.baseYaw;
+    }
+    // Fierce trailing dust while storming in!
+    if (!it.isKing && eTime - it.lastDust > 0.16 && (it.type === 'n' || it.type === 'r' || (it.type === 'p' && Math.random() < 0.45))) {
+      it.lastDust = eTime;
+      effects.spawnDust(it.mesh.position, 2, 0.28);
     }
   }
   if (eTime >= openingIntro.total) {

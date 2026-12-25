@@ -906,12 +906,18 @@ export class GlbPieceManager {
     const moveClip = findClip(clips, moveNames);
     const attackClip = findClip(clips, attackNames);
     const deathClip = findClip(clips, deathNames);
+    const cheerClip = findClip(clips, ['Cheer', 'Taunt', 'Taunt_Longer', 'Spellcast_Raise', 'Use_Item', '1H_Melee_Attack_Jump_Chop', '2H_Melee_Attack_Chop']);
     if (idleClip) actions.idle = mixer.clipAction(idleClip);
     if (moveClip) actions.move = mixer.clipAction(moveClip);
     if (attackClip) {
       actions.attack = mixer.clipAction(attackClip);
       actions.attack.setLoop(THREE.LoopOnce, 1);
       actions.attack.clampWhenFinished = true;
+    }
+    if (cheerClip) {
+      actions.cheer = mixer.clipAction(cheerClip);
+      actions.cheer.setLoop(THREE.LoopOnce, 1);
+      actions.cheer.clampWhenFinished = true;
     }
     if (deathClip) {
       actions.death = mixer.clipAction(deathClip);
