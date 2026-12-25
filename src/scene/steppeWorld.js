@@ -480,16 +480,21 @@ export function buildSteppeWorld(scene) {
       const fl = new THREE.PointLight(lightCol, 4.2, 13, 1.5);
       fl.position.y = 3.0;
       g.add(fl);
-      animatables.fireLights.push({ light: fl, phase: i * 2.1 });
+      animatables.fireLights.push({ light: fl, side: i === 0 ? 'b' : 'w', phase: i * 2.1 });
     }
-    animatables.flames.push({ mesh: flame, inner: innerFlame, phase: i * 1.7 });
+    animatables.flames.push({ mesh: flame, inner: innerFlame, side: i < 2 ? 'b' : 'w', phase: i * 1.7 });
     g.position.set(cx, -0.05, cz);
     scene.add(g);
   });
 
   // --- Vibrant Royal Kingdom War Banners (Golden Crown vs Skeleton Skull Crest!) ---
-  const whiteBannerTex = createBannerTexture('w');
-  const blackBannerTex = createBannerTexture('b');
+  const bannerTexCache = {
+    colorblind: { w: createBannerTexture('w', 'colorblind'), b: createBannerTexture('b', 'colorblind') },
+    classic: { w: createBannerTexture('w', 'classic'), b: createBannerTexture('b', 'classic') },
+    mono: { w: createBannerTexture('w', 'mono'), b: createBannerTexture('b', 'mono') },
+  };
+  const whiteBannerTex = bannerTexCache.colorblind.w;
+  const blackBannerTex = bannerTexCache.colorblind.b;
   const poleMat = new THREE.MeshStandardMaterial({ color: '#5b3c24', roughness: 0.68, metalness: 0.25 });
   const finialMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.24, metalness: 0.88 });
   [
@@ -517,7 +522,7 @@ export function buildSteppeWorld(scene) {
     cloth.position.set(0, 5.38, 0.05);
     cloth.castShadow = true;
     g.add(cloth);
-    animatables.banners.push({ mesh: cloth, basePositions: Float32Array.from(clothGeo.attributes.position.array), phase: idx * 0.9 });
+    animatables.banners.push({ mesh: cloth, side, basePositions: Float32Array.from(clothGeo.attributes.position.array), phase: idx * 0.9 });
     g.position.set(bx, terrainHeight(bx, bz), bz);
     g.rotation.y = bx < 0 ? 0.35 : -0.35;
     scene.add(g);
@@ -567,6 +572,24 @@ export function buildSteppeWorld(scene) {
 
   return {
     terrainHeight,
+    setPalette(mode = 'colorblind') {
+      const pack = bannerTexCache[mode] || bannerTexCache.colorblind;
+      for (const b of animatables.banners) {
+        b.mesh.material.map = b.side === 'w' ? pack.w : pack.b;
+        b.mesh.material.needsUpdate = true;
+      }
+      const wOuter = mode === 'mono' ? '#f8fafc' : '#38bdf8';
+      const wInner = mode === 'mono' ? '#ffffff' : '#e0f2fe';
+      const bOuter = mode === 'classic' ? '#fb7185' : mode === 'mono' ? '#64748b' : '#f97316';
+      const bInner = mode === 'classic' ? '#fef08a' : mode === 'mono' ? '#cbd5e1' : '#ffedd5';
+      for (const f of animatables.flames) {
+        f.mesh.material.color.set(f.side === 'w' ? wOuter : bOuter);
+        f.inner.material.color.set(f.side === 'w' ? wInner : bInner);
+      }
+      for (const fl of animatables.fireLights) {
+        fl.light.color.set(fl.side === 'w' ? wOuter : bOuter);
+      }
+    },
     setQuality(level) {
       if (level === 'smooth') {
         grassMesh.count = Math.floor(placed * 0.35);

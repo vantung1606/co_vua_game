@@ -114,8 +114,94 @@ let selectedSquare = null;
 let legalMoves = [];
 let busy = false;
 let showBadges = false;
+try {
+  showBadges = localStorage.getItem('steppe_chess_badges') === '1';
+} catch {
+  // Ignore storage restrictions
+}
 let flipped = false;
+let cameraPreset = 'tactical';
 let pendingPromotion = null; // { from, to }
+let settingsOpen = false;
+let timeoutWinner = null; // 'w' | 'b' | null
+
+// Chess Clock State (seconds; 0 = unlimited)
+let timeLimitSec = 600;
+let timeIncSec = 0;
+try {
+  const savedMin = localStorage.getItem('steppe_chess_time_min');
+  const savedInc = localStorage.getItem('steppe_chess_time_inc');
+  if (savedMin !== null && Number.isFinite(Number(savedMin))) {
+    timeLimitSec = Math.max(0, Math.min(180, Math.floor(Number(savedMin)))) * 60;
+  }
+  if (savedInc !== null && Number.isFinite(Number(savedInc))) {
+    timeIncSec = Math.max(0, Math.min(60, Math.floor(Number(savedInc))));
+  }
+} catch {
+  // Ignore storage restrictions
+}
+let clocks = { w: timeLimitSec, b: timeLimitSec };
+let lastClockText = { w: '', b: '' };
+
+function formatClock(sec) {
+  if (timeLimitSec <= 0) return '∞';
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function updateClockUi(force = false) {
+  for (const side of ['w', 'b']) {
+    const el = document.getElementById(side === 'w' ? 'clock-white' : 'clock-black');
+    if (!el) continue;
+    const text = formatClock(clocks[side]);
+    if (force || text !== lastClockText[side]) {
+      el.textContent = text;
+      lastClockText[side] = text;
+    }
+    el.classList.toggle('low', timeLimitSec > 0 && clocks[side] > 0 && clocks[side] <= 30 && gameStarted && !timeoutWinner && !rules.isGameOver());
+  }
+}
+
+function resetClocks() {
+  clocks = { w: timeLimitSec, b: timeLimitSec };
+  timeoutWinner = null;
+  updateClockUi(true);
+}
+
+function handleTimeout(loser) {
+  if (timeoutWinner || rules.isGameOver()) return;
+  timeoutWinner = loser === 'w' ? 'b' : 'w';
+  clocks[loser] = 0;
+  selectedSquare = null;
+  legalMoves = [];
+  board3D.clearSelection();
+  updateClockUi(true);
+  sound.playVictoryFanfare();
+  orbitVictory = true;
+  const winnerText = timeoutWinner === 'w' ? 'Liên Minh Anh Hùng (Trắng)' : 'Quân Đoàn Xương (Đen)';
+  const loserText = loser === 'w' ? 'Anh Hùng (Trắng)' : 'Quân Xương (Đen)';
+  document.getElementById('status-title').textContent = 'HẾT GIỜ!';
+  document.getElementById('status-sub').textContent = `${loserText} hết thời gian thi đấu`;
+  document.getElementById('status-box').classList.add('check');
+  document.getElementById('chip-white').classList.remove('active');
+  document.getElementById('chip-black').classList.remove('active');
+  document.getElementById('go-title').textContent = 'HẾT GIỜ!';
+  document.getElementById('go-sub').textContent = `${loserText} hết giờ — ${winnerText} chiến thắng!`;
+  document.getElementById('gameover-modal').classList.remove('hidden');
+}
+
+// Colorblind-safe Palette Mode
+let paletteMode = 'colorblind';
+try {
+  const savedPal = localStorage.getItem('steppe_chess_palette');
+  if (savedPal === 'colorblind' || savedPal === 'mono' || savedPal === 'classic') {
+    paletteMode = savedPal;
+  }
+} catch {
+  // Ignore storage restrictions
+}
 
 const battleBannerEl = document.getElementById('battle-banner');
 
@@ -180,10 +266,39 @@ function spawnPiecesFromBoard() {
 
 function setBadgesVisible(visible) {
   showBadges = visible;
+  try {
+    localStorage.setItem('steppe_chess_badges', visible ? '1' : '0');
+  } catch {
+    // Ignore storage restrictions
+  }
   for (const mesh of pieceMeshes.values()) {
     if (mesh.userData.badge && !mesh.userData.fallen) {
       mesh.userData.badge.visible = visible;
     }
+  }
+  const btn = document.getElementById('btn-badges');
+  if (btn) {
+    btn.textContent = visible ? '● Đang bật' : 'Tắt';
+    btn.classList.toggle('active', visible);
+  }
+}
+
+function applyPalette(mode) {
+  paletteMode = mode === 'mono' || mode === 'classic' ? mode : 'colorblind';
+  try {
+    localStorage.setItem('steppe_chess_palette', paletteMode);
+  } catch {
+    // Ignore storage restrictions
+  }
+  document.body.dataset.palette = paletteMode;
+  glbManager.setPalette(paletteMode, pieceMeshes);
+  board3D.setPalette(paletteMode);
+  steppeWorld.setPalette(paletteMode);
+
+  document.querySelectorAll('[data-palette]').forEach((b) => b.classList.toggle('active', b.dataset.palette === paletteMode));
+  document.querySelectorAll('[data-palette-start]').forEach((b) => b.classList.toggle('active', b.dataset.paletteStart === paletteMode));
+  if (selectedSquare && legalMoves.length > 0) {
+    board3D.showSelection(selectedSquare, legalMoves);
   }
 }
 
@@ -241,6 +356,7 @@ function showGameOver() {
 
 function setCameraPreset(preset) {
   orbitVictory = false;
+  cameraPreset = preset;
   const side = flipped ? -1 : 1;
   if (preset === 'top') {
     camGoalPos = new THREE.Vector3(0, 20.5, side * 1.4);
@@ -249,6 +365,12 @@ function setCameraPreset(preset) {
     camGoalPos = new THREE.Vector3(0, 7.6, side * 14.8);
     camGoalTarget = new THREE.Vector3(0, 0.6, 0);
   }
+  const toggleBtn = document.getElementById('btn-cam-toggle');
+  if (toggleBtn) {
+    toggleBtn.innerHTML = preset === 'top' ? '🎥 <span>Chiến thuật</span>' : '🗺 <span>Trên cao</span>';
+  }
+  document.getElementById('btn-cam-tactical')?.classList.toggle('active', preset === 'tactical');
+  document.getElementById('btn-cam-top')?.classList.toggle('active', preset === 'top');
 }
 
 // ---- Execute Legal Move with Full 3D Choreography ----
@@ -335,6 +457,12 @@ async function executeMove(from, to, promotion = 'q') {
 
   renderHud();
 
+  // Add Fischer increment to the player who just moved
+  if (timeLimitSec > 0 && timeIncSec > 0 && !rules.isGameOver()) {
+    clocks[move.color] += timeIncSec;
+    updateClockUi(true);
+  }
+
   // Check / Checkmate Audio & Finale
   if (rules.isCheckmate()) {
     const defeatedKingSq = rules.getKingSquare(rules.getTurn());
@@ -363,9 +491,9 @@ async function executeMove(from, to, promotion = 'q') {
   busy = false;
 
   // Trigger AI turn when playing vs AI
-  if (gameMode === 'ai' && rules.getTurn() === 'b' && !rules.isGameOver()) {
+  if (gameMode === 'ai' && rules.getTurn() === 'b' && !rules.isGameOver() && !timeoutWinner) {
     setTimeout(async () => {
-      if (busy || rules.isGameOver() || rules.getTurn() !== 'b') return;
+      if (busy || settingsOpen || rules.isGameOver() || timeoutWinner || rules.getTurn() !== 'b') return;
       const best = computeBestMove(rules.getFen(), aiLevel);
       if (best) {
         await executeMove(best.from, best.to, best.promotion || 'q');
@@ -394,7 +522,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 });
 
 renderer.domElement.addEventListener('pointerup', (e) => {
-  if (!gameStarted || busy || rules.isGameOver()) return;
+  if (!gameStarted || busy || settingsOpen || rules.isGameOver() || timeoutWinner) return;
   if (!pendingPromotion && gameMode === 'ai' && rules.getTurn() === 'b') return;
   const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
   if (dist > 6) return; // ignore camera drags
@@ -440,10 +568,12 @@ function startGame() {
   sound.ensureContext();
   gameStarted = true;
   orbitVictory = false;
+  closeSettings();
   document.getElementById('start-screen').classList.add('hidden');
   document.getElementById('hud').classList.remove('hidden');
   document.getElementById('gameover-modal').classList.add('hidden');
   rules.reset();
+  resetClocks();
   selectedSquare = null;
   legalMoves = [];
   board3D.clearSelection();
@@ -453,6 +583,43 @@ function startGame() {
   renderHud();
   flipped = false;
   setCameraPreset('tactical');
+}
+
+function syncTimeButtons() {
+  document.querySelectorAll('[data-time]').forEach((b) => b.classList.toggle('active', Number(b.dataset.time) === timeLimitSec));
+  document.querySelectorAll('[data-set-time]').forEach((b) => b.classList.toggle('active', Number(b.dataset.setTime) === timeLimitSec));
+  const minIn = document.getElementById('input-time-min');
+  const incIn = document.getElementById('input-time-inc');
+  if (minIn) minIn.value = String(Math.floor(timeLimitSec / 60));
+  if (incIn) incIn.value = String(timeIncSec);
+}
+
+function setTimeControl(totalSec, incSec = timeIncSec, resetNow = true) {
+  timeLimitSec = Math.max(0, Math.min(180 * 60, Math.floor(totalSec)));
+  timeIncSec = Math.max(0, Math.min(60, Math.floor(incSec)));
+  try {
+    localStorage.setItem('steppe_chess_time_min', String(Math.floor(timeLimitSec / 60)));
+    localStorage.setItem('steppe_chess_time_inc', String(timeIncSec));
+  } catch {
+    // Ignore storage restrictions
+  }
+  syncTimeButtons();
+  if (resetNow) {
+    resetClocks();
+  } else {
+    updateClockUi(true);
+  }
+}
+
+function openSettings() {
+  settingsOpen = true;
+  syncTimeButtons();
+  document.getElementById('settings-modal').classList.remove('hidden');
+}
+
+function closeSettings() {
+  settingsOpen = false;
+  document.getElementById('settings-modal').classList.add('hidden');
 }
 
 // Start screen pills
@@ -473,17 +640,17 @@ document.querySelectorAll('[data-level]').forEach((btn) => {
   });
 });
 
-const SPEED_LABELS = { cinematic: '⚔ Điện ảnh', fast: '⚡ Nhanh', instant: '⏭ Tức thì' };
 function applySpeed(mode) {
   animator.speedMode = mode;
-  document.getElementById('btn-speed').textContent = SPEED_LABELS[mode];
+  document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('active', b.dataset.speed === mode));
+  document.querySelectorAll('[data-set-speed]').forEach((b) => b.classList.toggle('active', b.dataset.setSpeed === mode));
 }
 
 const QUALITY_ORDER = ['smooth', 'balanced', 'high'];
 const QUALITY_PRESETS = {
-  smooth: { label: '⚙ Mượt', maxDpr: 1.0, shadows: false, shadowSize: 512, soft: false, throttle: true },
-  balanced: { label: '⚙ Cân bằng', maxDpr: 1.25, shadows: true, shadowSize: 1024, soft: false, throttle: true },
-  high: { label: '⚙ Cao', maxDpr: 1.75, shadows: true, shadowSize: 2048, soft: true, throttle: false },
+  smooth: { label: 'Mượt', maxDpr: 1.0, shadows: false, shadowSize: 512, soft: false, throttle: true },
+  balanced: { label: 'Cân bằng', maxDpr: 1.25, shadows: true, shadowSize: 1024, soft: false, throttle: true },
+  high: { label: 'Cao', maxDpr: 1.75, shadows: true, shadowSize: 2048, soft: true, throttle: false },
 };
 let qualityLevel = 'balanced';
 try {
@@ -532,21 +699,53 @@ function applyQuality(level) {
   renderer.shadowMap.needsUpdate = true;
   steppeWorld.setQuality(qualityLevel);
 
-  const qBtn = document.getElementById('btn-quality');
-  if (qBtn) {
-    qBtn.textContent = cfg.label;
-    qBtn.classList.toggle('active', qualityLevel === 'smooth');
-  }
+  document.querySelectorAll('[data-set-quality]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.setQuality === qualityLevel);
+  });
 }
 
 applyQuality(qualityLevel);
+applySpeed('cinematic');
+applyPalette(paletteMode);
+syncTimeButtons();
+updateClockUi(true);
+setBadgesVisible(showBadges);
 
 document.querySelectorAll('[data-speed]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-speed]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    applySpeed(btn.dataset.speed);
-  });
+  btn.addEventListener('click', () => applySpeed(btn.dataset.speed));
+});
+document.querySelectorAll('[data-set-speed]').forEach((btn) => {
+  btn.addEventListener('click', () => applySpeed(btn.dataset.setSpeed));
+});
+document.querySelectorAll('[data-set-quality]').forEach((btn) => {
+  btn.addEventListener('click', () => applyQuality(btn.dataset.setQuality));
+});
+document.querySelectorAll('[data-time]').forEach((btn) => {
+  btn.addEventListener('click', () => setTimeControl(Number(btn.dataset.time), timeIncSec, true));
+});
+document.querySelectorAll('[data-set-time]').forEach((btn) => {
+  btn.addEventListener('click', () => setTimeControl(Number(btn.dataset.setTime), timeIncSec, true));
+});
+document.querySelectorAll('[data-palette-start]').forEach((btn) => {
+  btn.addEventListener('click', () => applyPalette(btn.dataset.paletteStart));
+});
+document.querySelectorAll('[data-palette]').forEach((btn) => {
+  btn.addEventListener('click', () => applyPalette(btn.dataset.palette));
+});
+
+document.getElementById('btn-apply-time').addEventListener('click', () => {
+  const mins = Number(document.getElementById('input-time-min').value);
+  const inc = Number(document.getElementById('input-time-inc').value);
+  const safeMin = Number.isFinite(mins) ? Math.max(0, Math.min(180, Math.floor(mins))) : 0;
+  const safeInc = Number.isFinite(inc) ? Math.max(0, Math.min(60, Math.floor(inc))) : 0;
+  setTimeControl(safeMin * 60, safeInc, true);
+  const hintEl = document.getElementById('time-hint');
+  if (hintEl) {
+    hintEl.textContent =
+      safeMin === 0
+        ? 'Đã đặt: Không giới hạn thời gian.'
+        : `Đã áp dụng: ${safeMin} phút${safeInc > 0 ? ` +${safeInc}s/nước` : ''} (đồng hồ đã đặt lại).`;
+  }
 });
 
 document.getElementById('btn-start').addEventListener('click', startGame);
@@ -574,7 +773,7 @@ document.querySelectorAll('.promo-btn').forEach((btn) => {
 
 // Bottom Dock Controls
 document.getElementById('btn-hint').addEventListener('click', () => {
-  if (busy || rules.isGameOver()) return;
+  if (busy || settingsOpen || timeoutWinner || rules.isGameOver()) return;
   const best = computeBestMove(rules.getFen(), 'medium');
   if (best) {
     board3D.setHint(best.from, best.to);
@@ -585,6 +784,7 @@ document.getElementById('btn-hint').addEventListener('click', () => {
 document.getElementById('btn-undo').addEventListener('click', () => {
   if (busy) return;
   orbitVictory = false;
+  timeoutWinner = null;
   document.getElementById('gameover-modal').classList.add('hidden');
   if (gameMode === 'ai' && rules.getHistory().length >= 2) {
     rules.undo();
@@ -598,34 +798,36 @@ document.getElementById('btn-undo').addEventListener('click', () => {
   board3D.setHint(null, null);
   spawnPiecesFromBoard();
   renderHud();
+  updateClockUi(true);
 });
 
+document.getElementById('btn-cam-toggle').addEventListener('click', () => {
+  setCameraPreset(cameraPreset === 'top' ? 'tactical' : 'top');
+});
 document.getElementById('btn-cam-tactical').addEventListener('click', () => setCameraPreset('tactical'));
 document.getElementById('btn-cam-top').addEventListener('click', () => setCameraPreset('top'));
 document.getElementById('btn-flip').addEventListener('click', () => {
   flipped = !flipped;
-  setCameraPreset('tactical');
+  setCameraPreset(cameraPreset);
 });
 
-document.getElementById('btn-badges').addEventListener('click', (e) => {
+document.getElementById('btn-settings').addEventListener('click', openSettings);
+document.getElementById('btn-settings-close').addEventListener('click', closeSettings);
+document.getElementById('btn-settings-close-x').addEventListener('click', closeSettings);
+document.getElementById('settings-modal').addEventListener('click', (e) => {
+  if (e.target.id === 'settings-modal') closeSettings();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && settingsOpen) closeSettings();
+});
+
+document.getElementById('btn-badges').addEventListener('click', () => {
   setBadgesVisible(!showBadges);
-  e.currentTarget.classList.toggle('active', showBadges);
-});
-
-document.getElementById('btn-speed').addEventListener('click', () => {
-  const order = ['cinematic', 'fast', 'instant'];
-  const next = order[(order.indexOf(animator.speedMode) + 1) % order.length];
-  applySpeed(next);
-});
-
-document.getElementById('btn-quality').addEventListener('click', () => {
-  const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(qualityLevel) + 1) % QUALITY_ORDER.length];
-  applyQuality(next);
 });
 
 document.getElementById('btn-sound').addEventListener('click', (e) => {
   sound.setMuted(!sound.muted);
-  e.currentTarget.textContent = sound.muted ? '🔇 Tắt' : '🔊 Âm';
+  e.currentTarget.textContent = sound.muted ? '🔇 Tắt' : '🔊 Bật';
   e.currentTarget.classList.toggle('active', !sound.muted);
 });
 
@@ -645,11 +847,14 @@ window.addEventListener('resize', () => {
 });
 
 // Initial live diorama behind the title screen (preload any drop-in .glb models first!)
+glbManager.setPalette(paletteMode);
 glbManager.preloadAll().then(() => {
   const loaded = glbManager.getLoadedSummary();
   if (loaded.length > 0) console.info('[Steppe Chess] Custom GLB models active:', loaded);
+  glbManager.setPalette(paletteMode);
   spawnPiecesFromBoard();
   renderHud();
+  updateClockUi(true);
 });
 spawnPiecesFromBoard();
 renderHud();
@@ -686,6 +891,17 @@ function animate() {
     if (camera.position.distanceTo(camGoalPos) < 0.08 && controls.target.distanceTo(camGoalTarget) < 0.08) {
       camGoalPos = null;
       camGoalTarget = null;
+    }
+  }
+
+  // Tick live chess clock only during active play (pauses during animations & settings modal!)
+  if (gameStarted && timeLimitSec > 0 && !busy && !settingsOpen && !timeoutWinner && !rules.isGameOver()) {
+    const turn = rules.getTurn();
+    clocks[turn] -= dt;
+    if (clocks[turn] <= 0) {
+      handleTimeout(turn);
+    } else {
+      updateClockUi(false);
     }
   }
 

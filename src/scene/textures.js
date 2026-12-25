@@ -22,9 +22,9 @@ export function createTurfTexture(variant = 'light') {
   const c = makeCanvas(512, 512);
   const ctx = c.getContext('2d');
 
-  if (variant === 'light') {
-    // Sun-warmed cream travertine sandstone (crisp contrast against dark crimson Skeletons!)
-    ctx.fillStyle = '#e7dcc0';
+  if (variant === 'light' || variant === 'ivory' || variant === 'mono-light') {
+    // Sun-warmed cream travertine sandstone (extra bright ivory in colorblind/mono modes)
+    ctx.fillStyle = variant === 'mono-light' ? '#f1f3f5' : variant === 'ivory' ? '#f0ead8' : '#e7dcc0';
     ctx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 420; i++) {
       const x = rand() * 512;
@@ -32,23 +32,53 @@ export function createTurfTexture(variant = 'light') {
       const r = 14 + rand() * 52;
       const g = ctx.createRadialGradient(x, y, 2, x, y, r);
       const p = rand();
-      g.addColorStop(0, p > 0.45 ? 'rgba(255, 249, 232, 0.28)' : 'rgba(196, 178, 138, 0.22)');
+      g.addColorStop(0, p > 0.45 ? 'rgba(255, 252, 242, 0.28)' : 'rgba(190, 178, 152, 0.18)');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Fine chiselled stone speckles
     for (let i = 0; i < 1600; i++) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 250, 235, 0.22)' : 'rgba(155, 136, 102, 0.14)';
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 252, 242, 0.22)' : 'rgba(150, 140, 118, 0.12)';
       ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3, 2 + rand() * 3);
     }
-    // Soft carved bevel inset + faint mossy corner accent
-    ctx.strokeStyle = 'rgba(255, 248, 224, 0.55)';
+    ctx.strokeStyle = 'rgba(255, 252, 242, 0.60)';
     ctx.lineWidth = 14;
     ctx.strokeRect(7, 7, 498, 498);
-    ctx.strokeStyle = 'rgba(162, 144, 106, 0.40)';
+    ctx.strokeStyle = 'rgba(150, 138, 114, 0.34)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(18, 18, 476, 476);
+  } else if (variant === 'slate' || variant === 'mono-dark') {
+    // Colorblind-safe cool slate-blue / charcoal stone (eliminates red-green confusion!)
+    ctx.fillStyle = variant === 'mono-dark' ? '#4a4f57' : '#3d5870';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 480; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const r = 12 + rand() * 54;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      const p = rand();
+      g.addColorStop(
+        0,
+        variant === 'mono-dark'
+          ? (p > 0.48 ? 'rgba(116, 122, 132, 0.22)' : 'rgba(34, 38, 44, 0.28)')
+          : (p > 0.48 ? 'rgba(92, 128, 158, 0.24)' : 'rgba(28, 44, 62, 0.28)')
+      );
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle = rand() > 0.48 ? 'rgba(180, 204, 224, 0.14)' : 'rgba(18, 28, 38, 0.18)';
+      ctx.fillRect(rand() * 512, rand() * 512, 2 + rand() * 3.5, 2 + rand() * 3.5);
+    }
+    ctx.strokeStyle = 'rgba(190, 214, 232, 0.22)';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(7, 7, 498, 498);
+    ctx.strokeStyle = 'rgba(22, 34, 46, 0.46)';
     ctx.lineWidth = 6;
     ctx.strokeRect(18, 18, 476, 476);
   } else if (variant === 'dark') {
@@ -287,25 +317,45 @@ export function createCoordTexture(label) {
   return tex;
 }
 
-/** Vibrant Medieval Kingdom War Banner (Royal Sapphire Crown vs Crimson Skull Crest!) */
-export function createBannerTexture(side = 'w') {
+/** Vibrant Medieval Kingdom War Banner with colorblind-safe Blue Crown vs Amber/Obsidian Skull Crest! */
+export function createBannerTexture(side = 'w', palette = 'colorblind') {
   const c = makeCanvas(256, 512);
   const ctx = c.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
   if (side === 'w') {
-    grad.addColorStop(0, '#1d4ed8');
-    grad.addColorStop(0.55, '#2563eb');
-    grad.addColorStop(1, '#1e3a8a');
+    if (palette === 'mono') {
+      grad.addColorStop(0, '#e2e8f0');
+      grad.addColorStop(0.55, '#f8fafc');
+      grad.addColorStop(1, '#cbd5e1');
+    } else {
+      grad.addColorStop(0, '#0284c7');
+      grad.addColorStop(0.55, '#0ea5e9');
+      grad.addColorStop(1, '#0369a1');
+    }
   } else {
-    grad.addColorStop(0, '#991b1b');
-    grad.addColorStop(0.55, '#be123c');
-    grad.addColorStop(1, '#4c0519');
+    if (palette === 'classic') {
+      grad.addColorStop(0, '#991b1b');
+      grad.addColorStop(0.55, '#be123c');
+      grad.addColorStop(1, '#4c0519');
+    } else if (palette === 'mono') {
+      grad.addColorStop(0, '#1e293b');
+      grad.addColorStop(0.55, '#0f172a');
+      grad.addColorStop(1, '#020617');
+    } else {
+      // Vivid high-contrast dark charcoal + amber-orange heraldry
+      grad.addColorStop(0, '#27272a');
+      grad.addColorStop(0.55, '#18181b');
+      grad.addColorStop(1, '#09090b');
+    }
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 512);
 
-  // Double gold heraldic border
-  ctx.strokeStyle = side === 'w' ? '#fde047' : '#fbbf24';
+  // Double heraldic border
+  ctx.strokeStyle =
+    side === 'w'
+      ? (palette === 'mono' ? '#1e293b' : '#ffffff')
+      : (palette === 'classic' ? '#fbbf24' : palette === 'mono' ? '#e2e8f0' : '#fb923c');
   ctx.lineWidth = 10;
   ctx.strokeRect(16, 16, 224, 468);
   ctx.lineWidth = 3;
@@ -317,8 +367,8 @@ export function createBannerTexture(side = 'w') {
   ctx.shadowBlur = 12;
 
   if (side === 'w') {
-    // Bold golden Royal Crown emblem
-    ctx.fillStyle = '#fde047';
+    // Bold Royal Crown emblem
+    ctx.fillStyle = palette === 'mono' ? '#0f172a' : '#fef08a';
     ctx.beginPath();
     ctx.moveTo(64, 290);
     ctx.lineTo(54, 185);
@@ -331,18 +381,18 @@ export function createBannerTexture(side = 'w') {
     ctx.fill();
     ctx.fillRect(68, 302, 120, 20);
   } else {
-    // Bold golden-ivory Skeleton Skull emblem
-    ctx.fillStyle = '#fef3c7';
+    // Bold Skeleton Skull emblem
+    ctx.fillStyle = palette === 'classic' ? '#fef3c7' : palette === 'mono' ? '#e2e8f0' : '#fb923c';
     ctx.beginPath();
     ctx.arc(128, 225, 62, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillRect(96, 266, 64, 42);
-    ctx.fillStyle = '#f59e0b';
+    ctx.fillStyle = palette === 'classic' ? '#f59e0b' : '#09090b';
     ctx.beginPath();
     ctx.arc(106, 226, 16, 0, Math.PI * 2);
     ctx.arc(150, 226, 16, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#7f1d1d';
+    ctx.fillStyle = palette === 'classic' ? '#7f1d1d' : '#18181b';
     ctx.fillRect(114, 286, 6, 18);
     ctx.fillRect(125, 286, 6, 18);
     ctx.fillRect(136, 286, 6, 18);

@@ -2,8 +2,188 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { createSoftParticleTexture } from './textures.js';
+import { PIECE_LABELS } from '../chess/rules.js';
 
 const SOFT_SHADOW_TEX = createSoftParticleTexture();
+
+export const PALETTE_CONFIGS = {
+  colorblind: {
+    label: 'Xanh – Cam (Rõ nét · Mù màu)',
+    w: {
+      sat: 0.56,
+      tint: '#dceeff',
+      tintAmt: 0.50,
+      floor: 0.20,
+      add: 0.03,
+      bri: 1.18,
+      lift: 1.12,
+      rimCol: '#38bdf8',
+      rimStr: 0.50,
+      saddle: '#0284c7',
+      trim: '#fde047',
+      velvet: '#0369a1',
+      gem: '#38bdf8',
+      horseLight: '#ffffff',
+      horseMain: '#eef6ff',
+      horseHair: '#eab308',
+      horseMuzzle: '#dbeafe',
+      horseHooves: '#475569',
+      horseEye: '#0f172a',
+      badgeBg: '#ffffff',
+      badgeBorder: '#0284c7',
+      badgeText: '#0c4a6e',
+      magic: '#38bdf8',
+    },
+    b: {
+      sat: 0.22,
+      tint: '#7c8596',
+      tintAmt: 0.72,
+      floor: 0.0,
+      add: 0.0,
+      bri: 0.24,
+      lift: 1.18,
+      rimCol: '#ff9f1c',
+      rimStr: 0.72,
+      eye: '#ff9f1c',
+      saddle: '#ea580c',
+      trim: '#fdba74',
+      velvet: '#18181b',
+      gem: '#fb923c',
+      horseLight: '#232630',
+      horseMain: '#12141a',
+      horseHair: '#f97316',
+      horseMuzzle: '#2e2624',
+      horseHooves: '#09090b',
+      horseEye: '#ff9f1c',
+      badgeBg: '#18181b',
+      badgeBorder: '#f97316',
+      badgeText: '#ffedd5',
+      magic: '#f97316',
+    },
+  },
+  mono: {
+    label: 'Trắng – Đen (Tương phản cao)',
+    w: {
+      sat: 0.14,
+      tint: '#f8fafc',
+      tintAmt: 0.68,
+      floor: 0.28,
+      add: 0.06,
+      bri: 1.48,
+      lift: 1.16,
+      rimCol: '#ffffff',
+      rimStr: 0.50,
+      saddle: '#e2e8f0',
+      trim: '#64748b',
+      velvet: '#f1f5f9',
+      gem: '#ffffff',
+      horseLight: '#ffffff',
+      horseMain: '#f1f5f9',
+      horseHair: '#cbd5e1',
+      horseMuzzle: '#e2e8f0',
+      horseHooves: '#475569',
+      horseEye: '#0f172a',
+      badgeBg: '#ffffff',
+      badgeBorder: '#0f172a',
+      badgeText: '#0f172a',
+      magic: '#f8fafc',
+    },
+    b: {
+      sat: 0.10,
+      tint: '#52525b',
+      tintAmt: 0.76,
+      floor: 0.0,
+      add: 0.0,
+      bri: 0.16,
+      lift: 1.14,
+      rimCol: '#e2e8f0',
+      rimStr: 0.56,
+      eye: '#f8fafc',
+      saddle: '#18181b',
+      trim: '#cbd5e1',
+      velvet: '#09090b',
+      gem: '#e2e8f0',
+      horseLight: '#1c1f26',
+      horseMain: '#0e1015',
+      horseHair: '#94a3b8',
+      horseMuzzle: '#27272a',
+      horseHooves: '#09090b',
+      horseEye: '#f8fafc',
+      badgeBg: '#09090b',
+      badgeBorder: '#e2e8f0',
+      badgeText: '#ffffff',
+      magic: '#e2e8f0',
+    },
+  },
+  classic: {
+    label: 'Cổ điển (Xanh lá – Đỏ)',
+    w: {
+      sat: 1.24,
+      tint: '#fff6e0',
+      tintAmt: 0.08,
+      floor: 0.04,
+      add: 0.0,
+      bri: 1.14,
+      lift: 1.12,
+      rimCol: '#ffe9b0',
+      rimStr: 0.30,
+      saddle: '#2563eb',
+      trim: '#fbbf24',
+      velvet: '#1d4ed8',
+      gem: '#38bdf8',
+      horseLight: '#fdfaf3',
+      horseMain: '#efe7d6',
+      horseHair: '#d6a446',
+      horseMuzzle: '#dfbfa8',
+      horseHooves: '#5b4b38',
+      horseEye: '#1b2030',
+      badgeBg: '#fffdf7',
+      badgeBorder: '#2563eb',
+      badgeText: '#1e3a8a',
+      magic: '#38f6d2',
+    },
+    b: {
+      sat: 1.05,
+      tint: '#6b4248',
+      tintAmt: 0.42,
+      floor: 0.0,
+      add: 0.0,
+      bri: 0.42,
+      lift: 1.08,
+      rimCol: '#ff7a6b',
+      rimStr: 0.40,
+      eye: '#ffaa11',
+      saddle: '#9f1239',
+      trim: '#f59e0b',
+      velvet: '#9f1239',
+      gem: '#fb7185',
+      horseLight: '#3a2c36',
+      horseMain: '#231b24',
+      horseHair: '#9c1e2e',
+      horseMuzzle: '#4a3038',
+      horseHooves: '#18141a',
+      horseEye: '#ffaa11',
+      badgeBg: '#2b1215',
+      badgeBorder: '#fb7185',
+      badgeText: '#ffe4e6',
+      magic: '#fb7185',
+    },
+  },
+};
+
+function makeFactionUniforms(cfg) {
+  return {
+    uSat: { value: cfg.sat },
+    uTint: { value: new THREE.Color(cfg.tint) },
+    uTintAmt: { value: cfg.tintAmt },
+    uFloor: { value: cfg.floor },
+    uAdd: { value: cfg.add },
+    uBri: { value: cfg.bri },
+    uLift: { value: cfg.lift },
+    uRimCol: { value: new THREE.Color(cfg.rimCol) },
+    uRimStr: { value: cfg.rimStr },
+  };
+}
 
 const TARGET_HEIGHT = {
   p: 1.50,
@@ -136,17 +316,22 @@ function smoothNormalsPreservingRig(geom, creaseCos = 0.32) {
 }
 
 /**
- * Adds rich hand-crafted painterly PBR vibrancy, subtle hero vertical lighting
- * gradient, and soft golden/crimson Fresnel rim light so every character pops
- * effortlessly off the sunlit board like a AAA stylized tactics game!
+ * Dynamic shared-uniform stylized PBR shader:
+ * - Separates Anh Hùng (bright pearl/sky-blue) vs Quân Xương (deep obsidian/amber-orange)
+ *   dramatically in BOTH hue AND grayscale luminance for colorblind accessibility.
+ * - Switching palette updates all 32 pieces instantaneously with 0 recompilation!
  */
-function injectRichStylizedShader(mat, { satBoost = 1.24, warmLift = 1.08, rimHex = '#ffe6a3', rimStrength = 0.28, cacheKey = 'kk' } = {}) {
-  const rimCol = new THREE.Color(rimHex);
+function injectRichStylizedShader(mat, sharedUniforms, cacheKey = 'kk') {
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uSat = { value: satBoost };
-    shader.uniforms.uLift = { value: warmLift };
-    shader.uniforms.uRimCol = { value: rimCol };
-    shader.uniforms.uRimStr = { value: rimStrength };
+    shader.uniforms.uSat = sharedUniforms.uSat;
+    shader.uniforms.uTint = sharedUniforms.uTint;
+    shader.uniforms.uTintAmt = sharedUniforms.uTintAmt;
+    shader.uniforms.uFloor = sharedUniforms.uFloor;
+    shader.uniforms.uAdd = sharedUniforms.uAdd;
+    shader.uniforms.uBri = sharedUniforms.uBri;
+    shader.uniforms.uLift = sharedUniforms.uLift;
+    shader.uniforms.uRimCol = sharedUniforms.uRimCol;
+    shader.uniforms.uRimStr = sharedUniforms.uRimStr;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying float vHeroH;\nvarying vec3 vHeroViewNrm;`)
@@ -161,6 +346,11 @@ function injectRichStylizedShader(mat, { satBoost = 1.24, warmLift = 1.08, rimHe
         '#include <common>',
         `#include <common>
          uniform float uSat;
+         uniform vec3 uTint;
+         uniform float uTintAmt;
+         uniform float uFloor;
+         uniform float uAdd;
+         uniform float uBri;
          uniform float uLift;
          uniform vec3 uRimCol;
          uniform float uRimStr;
@@ -170,29 +360,29 @@ function injectRichStylizedShader(mat, { satBoost = 1.24, warmLift = 1.08, rimHe
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         // Vivid painterly saturation & subtle ground-to-head heroic gradient
+         // High-contrast faction tint & luminance separation (safe in grayscale & colorblindness!)
          float lumC = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
          diffuseColor.rgb = mix(vec3(lumC), diffuseColor.rgb, uSat);
-         diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.0)) * mix(0.86, uLift, vHeroH);`
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(max(lumC, uFloor)) * uTint, uTintAmt);
+         diffuseColor.rgb = max(diffuseColor.rgb + vec3(uAdd), vec3(0.0)) * uBri * mix(0.88, uLift, vHeroH);`
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Crisp warm sunlight / ominous crimson Fresnel edge rim for clean figure separation
+        `// Crisp faction Fresnel rim glow for instant silhouette separation
          float rimN = clamp(1.0 - max(dot(normalize(vHeroViewNrm), normalize(vViewPosition)), 0.0), 0.0, 1.0);
-         float rimAmt = pow(rimN, 3.0) * uRimStr * (0.55 + 0.45 * vHeroH);
+         float rimAmt = pow(rimN, 2.5) * uRimStr * (0.55 + 0.45 * vHeroH);
          gl_FragColor.rgb += uRimCol * rimAmt;
          #include <dithering_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => `steppe-rich-${cacheKey}`;
+  mat.customProgramCacheKey = () => `steppe-rich-v2-${cacheKey}`;
 }
 
-/** Smooths every mesh in a KayKit character and gives it rich vivid sunlit PBR shading. (Called ONCE per cached template!) */
-function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction = 'w' } = {}) {
+/** Smooths every mesh in a KayKit character and binds shared dynamic faction shader uniforms. */
+function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction = 'w', sharedUniforms, eyeMatList } = {}) {
   root.traverse((child) => {
     if (!child.isMesh) return;
     child.castShadow = true;
-    // Skip character self-shadowing (cleaner faces & faster fragment shader on Intel UHD!)
     child.receiveShadow = false;
     if (smooth && child.geometry) {
       smoothNormalsPreservingRig(child.geometry, 0.30);
@@ -206,20 +396,16 @@ function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction 
         mat.map.needsUpdate = true;
       }
       if (glowEyes && nm.includes('eyes')) {
-        mat.emissive = new THREE.Color('#ffaa11');
-        mat.emissiveIntensity = 2.4;
-        mat.roughness = 0.16;
+        mat.color = new THREE.Color('#ffaa11');
+        mat.emissive = new THREE.Color('#ff9f1c');
+        mat.emissiveIntensity = 3.0;
+        mat.roughness = 0.14;
+        if (eyeMatList) eyeMatList.push(mat);
       } else {
-        mat.roughness = faction === 'w' ? 0.54 : 0.58;
-        mat.metalness = faction === 'w' ? 0.14 : 0.16;
-        mat.envMapIntensity = 0.58;
-        injectRichStylizedShader(mat, {
-          satBoost: faction === 'w' ? 1.28 : 1.26,
-          warmLift: faction === 'w' ? 1.12 : 1.06,
-          rimHex: faction === 'w' ? '#ffe9b0' : '#ff7a6b',
-          rimStrength: faction === 'w' ? 0.28 : 0.32,
-          cacheKey: `kk-${faction}-${nm.includes('head') ? 'h' : 'b'}`,
-        });
+        mat.roughness = faction === 'w' ? 0.50 : 0.56;
+        mat.metalness = faction === 'w' ? 0.12 : 0.18;
+        mat.envMapIntensity = faction === 'w' ? 0.62 : 0.42;
+        injectRichStylizedShader(mat, sharedUniforms, `kk-${faction}-${nm.includes('head') ? 'h' : 'b'}`);
       }
       return mat;
     };
@@ -228,9 +414,10 @@ function polishKayKitCharacter(root, { smooth = true, glowEyes = false, faction 
   });
 }
 
-/** Applies sleek smooth painterly styling to Quaternius horses ONCE when cached (avoids re-smoothing per clone!). */
-function polishHorseTemplate(root, color) {
+/** Applies sleek smooth painterly styling to Quaternius horses and registers mats for instant palette updates. */
+function polishHorseTemplate(root, color, horseRefs, paletteCfg) {
   const isWhite = color === 'w';
+  const fCfg = paletteCfg[color];
   root.traverse((child) => {
     if (!child.isMesh) return;
     child.castShadow = true;
@@ -241,30 +428,32 @@ function polishHorseTemplate(root, color) {
     const style = (orig) => {
       const m = orig.clone();
       const n = (m.name || '').toLowerCase();
-      m.roughness = 0.52;
+      m.roughness = 0.48;
       m.metalness = 0.08;
-      m.envMapIntensity = 0.55;
-      if (n.includes('main_light')) m.color.set(isWhite ? '#fdfaf3' : '#3a2c36');
-      else if (n.includes('main')) m.color.set(isWhite ? '#efe7d6' : '#231b24');
-      else if (n.includes('hair')) m.color.set(isWhite ? '#d6a446' : '#9c1e2e');
-      else if (n.includes('muzzle')) m.color.set(isWhite ? '#dfbfa8' : '#4a3038');
-      else if (n.includes('hooves')) m.color.set(isWhite ? '#5b4b38' : '#18141a');
-      else if (n.includes('eye_black')) {
+      m.envMapIntensity = isWhite ? 0.65 : 0.45;
+      if (n.includes('main_light')) {
+        m.color.set(fCfg.horseLight);
+        horseRefs[color].light.push(m);
+      } else if (n.includes('main')) {
+        m.color.set(fCfg.horseMain);
+        horseRefs[color].main.push(m);
+      } else if (n.includes('hair')) {
+        m.color.set(fCfg.horseHair);
+        horseRefs[color].hair.push(m);
+      } else if (n.includes('muzzle')) {
+        m.color.set(fCfg.horseMuzzle);
+        horseRefs[color].muzzle.push(m);
+      } else if (n.includes('hooves')) {
+        m.color.set(fCfg.horseHooves);
+        horseRefs[color].hooves.push(m);
+      } else if (n.includes('eye_black')) {
         m.roughness = 0.14;
-        m.color.set(isWhite ? '#1b2030' : '#ffaa11');
+        m.color.set(fCfg.horseEye);
         if (!isWhite) {
-          m.emissive = new THREE.Color('#ff8800');
-          m.emissiveIntensity = 2.0;
+          m.emissive = new THREE.Color(fCfg.horseEye);
+          m.emissiveIntensity = 2.6;
         }
-      }
-      if (!n.includes('eye_black')) {
-        injectRichStylizedShader(m, {
-          satBoost: 1.18,
-          warmLift: 1.08,
-          rimHex: isWhite ? '#fff1c4' : '#ff6b6b',
-          rimStrength: 0.24,
-          cacheKey: `horse-${color}`,
-        });
+        horseRefs[color].eye.push(m);
       }
       return m;
     };
@@ -273,20 +462,25 @@ function polishHorseTemplate(root, color) {
   });
 }
 
-/** Smooth curved royal saddle blanket draped over the horse's spine. */
-function createRoyalSaddleBlanket(color) {
+/** Smooth curved royal saddle blanket draped over the horse's spine (tracks live palette!). */
+function createRoyalSaddleBlanket(color, paletteCfg, matRefs) {
   const isWhite = color === 'w';
+  const fCfg = paletteCfg[color];
   const g = new THREE.Group();
   const clothMat = new THREE.MeshStandardMaterial({
-    color: isWhite ? '#2563eb' : '#9f1239',
-    roughness: 0.62,
+    color: fCfg.saddle,
+    roughness: 0.56,
     metalness: 0.08,
   });
   const trimMat = new THREE.MeshStandardMaterial({
-    color: isWhite ? '#fbbf24' : '#f59e0b',
-    metalness: 0.78,
+    color: fCfg.trim,
+    metalness: 0.72,
     roughness: 0.28,
   });
+  if (matRefs) {
+    matRefs[color].saddle.push(clothMat);
+    matRefs[color].trim.push(trimMat);
+  }
 
   // Curved cylindrical saddle arch wraps smoothly over horse ribs (no boxy edges!)
   const arch = new THREE.Mesh(
@@ -336,28 +530,33 @@ function applyLoadout(charScene, loadoutKey) {
   });
 }
 
-function addBoneCrown(model, color, yOff = 1.04, scale = 1.0) {
+function addBoneCrown(model, color, yOff = 1.04, scale = 1.0, paletteCfg = PALETTE_CONFIGS.colorblind, matRefs = null) {
   const head = model.getObjectByName('head');
   if (!head) return;
   const g = new THREE.Group();
   const isWhite = color === 'w';
+  const fCfg = paletteCfg[color];
   const gold = new THREE.MeshStandardMaterial({
-    color: isWhite ? '#ffd24c' : '#ffab2e',
+    color: isWhite ? '#ffd24c' : fCfg.trim,
     metalness: 0.82,
     roughness: 0.22,
-    emissive: isWhite ? '#805300' : '#702400',
+    emissive: isWhite ? '#805300' : '#502000',
     emissiveIntensity: 0.26,
   });
   const velvet = new THREE.MeshStandardMaterial({
-    color: isWhite ? '#1d4ed8' : '#9f1239',
-    roughness: 0.75,
+    color: fCfg.velvet,
+    roughness: 0.72,
   });
   const gemMat = new THREE.MeshStandardMaterial({
-    color: isWhite ? '#38bdf8' : '#fb7185',
-    emissive: isWhite ? '#0284c7' : '#e11d48',
-    emissiveIntensity: 1.5,
+    color: fCfg.gem,
+    emissive: fCfg.gem,
+    emissiveIntensity: 1.8,
     roughness: 0.12,
   });
+  if (matRefs) {
+    matRefs[color].velvet.push(velvet);
+    matRefs[color].gem.push(gemMat);
+  }
 
   const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.14, 12), velvet);
   g.add(cap);
@@ -389,13 +588,64 @@ function mountKayKitSocketProp(model, slotName, propScene, { pos = [0, 0, 0], eu
   clone.traverse((c) => {
     if (c.isMesh) {
       c.castShadow = true;
-      c.receiveShadow = true;
+      c.receiveShadow = false;
     }
   });
   clone.position.set(pos[0], pos[1], pos[2]);
   clone.rotation.set(euler[0], euler[1], euler[2]);
   clone.scale.setScalar(scale);
   slot.add(clone);
+}
+
+/** High-contrast shape + luminance + colorblind-safe chess badge sprite (● White/Blue vs ◆ Dark/Orange). */
+function createBadgeTexture(type, color, paletteId = 'colorblind') {
+  const pal = (PALETTE_CONFIGS[paletteId] || PALETTE_CONFIGS.colorblind)[color];
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 128, 128);
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+
+  if (color === 'w') {
+    // Round bright disc for Anh Hùng (Trắng)
+    ctx.beginPath();
+    ctx.arc(64, 64, 48, 0, Math.PI * 2);
+    ctx.fillStyle = pal.badgeBg;
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = pal.badgeBorder;
+    ctx.stroke();
+  } else {
+    // Bold diamond/square shield for Quân Xương (Đen) — distinct SHAPE for colorblind users!
+    ctx.beginPath();
+    ctx.moveTo(64, 10);
+    ctx.lineTo(118, 64);
+    ctx.lineTo(64, 118);
+    ctx.lineTo(10, 64);
+    ctx.closePath();
+    ctx.fillStyle = pal.badgeBg;
+    ctx.fill();
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = pal.badgeBorder;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const label = PIECE_LABELS[type];
+  ctx.fillStyle = pal.badgeText;
+  ctx.font = 'bold 58px "Segoe UI Symbol", "Apple Symbols", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(color === 'w' ? label.symbolW : label.symbolB, 64, 68);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export class GlbPieceManager {
@@ -409,6 +659,83 @@ export class GlbPieceManager {
     this.accumEven = 0;
     this.frameToggle = 0;
     this.nextGroup = 0;
+
+    this.palette = 'colorblind';
+    this.factionUniforms = {
+      w: makeFactionUniforms(PALETTE_CONFIGS.colorblind.w),
+      b: makeFactionUniforms(PALETTE_CONFIGS.colorblind.b),
+    };
+    this.eyeMats = [];
+    this.horseMats = {
+      w: { light: [], main: [], hair: [], muzzle: [], hooves: [], eye: [] },
+      b: { light: [], main: [], hair: [], muzzle: [], hooves: [], eye: [] },
+    };
+    this.accentMats = {
+      w: { saddle: [], trim: [], velvet: [], gem: [] },
+      b: { saddle: [], trim: [], velvet: [], gem: [] },
+    };
+    this.badgeTexCache = new Map();
+  }
+
+  getBadgeTexture(type, color) {
+    const k = `${this.palette}_${color}_${type}`;
+    let t = this.badgeTexCache.get(k);
+    if (!t) {
+      t = createBadgeTexture(type, color, this.palette);
+      this.badgeTexCache.set(k, t);
+    }
+    return t;
+  }
+
+  setPalette(paletteId = 'colorblind', pieceMeshes = null) {
+    const cfg = PALETTE_CONFIGS[paletteId] || PALETTE_CONFIGS.colorblind;
+    this.palette = PALETTE_CONFIGS[paletteId] ? paletteId : 'colorblind';
+    for (const side of ['w', 'b']) {
+      const f = cfg[side];
+      const u = this.factionUniforms[side];
+      u.uSat.value = f.sat;
+      u.uTint.value.set(f.tint);
+      u.uTintAmt.value = f.tintAmt;
+      u.uFloor.value = f.floor;
+      u.uAdd.value = f.add;
+      u.uBri.value = f.bri;
+      u.uLift.value = f.lift;
+      u.uRimCol.value.set(f.rimCol);
+      u.uRimStr.value = f.rimStr;
+
+      const hm = this.horseMats[side];
+      hm.light.forEach((m) => m.color.set(f.horseLight));
+      hm.main.forEach((m) => m.color.set(f.horseMain));
+      hm.hair.forEach((m) => m.color.set(f.horseHair));
+      hm.muzzle.forEach((m) => m.color.set(f.horseMuzzle));
+      hm.hooves.forEach((m) => m.color.set(f.horseHooves));
+      hm.eye.forEach((m) => {
+        m.color.set(f.horseEye);
+        if (side === 'b' && m.emissive) m.emissive.set(f.horseEye);
+      });
+
+      const am = this.accentMats[side];
+      am.saddle.forEach((m) => m.color.set(f.saddle));
+      am.trim.forEach((m) => m.color.set(f.trim));
+      am.velvet.forEach((m) => m.color.set(f.velvet));
+      am.gem.forEach((m) => {
+        m.color.set(f.gem);
+        m.emissive.set(f.gem);
+      });
+    }
+    for (const em of this.eyeMats) {
+      em.color.set(cfg.b.eye);
+      em.emissive.set(cfg.b.eye);
+    }
+    if (pieceMeshes) {
+      for (const mesh of pieceMeshes.values()) {
+        if (mesh.userData?.palette) mesh.userData.palette.magic = cfg[mesh.userData.color].magic;
+        if (mesh.userData?.badge) {
+          mesh.userData.badge.material.map = this.getBadgeTexture(mesh.userData.type, mesh.userData.color);
+          mesh.userData.badge.material.needsUpdate = true;
+        }
+      }
+    }
   }
 
   async loadFile(key, url, { smooth = false, glowEyes = false, faction = 'w', isHorse = false } = {}) {
@@ -418,9 +745,15 @@ export class GlbPieceManager {
         this.loader.load(url, resolve, undefined, reject);
       });
       if (isHorse) {
-        polishHorseTemplate(gltf.scene, faction);
+        polishHorseTemplate(gltf.scene, faction, this.horseMats, PALETTE_CONFIGS[this.palette]);
       } else if (smooth || glowEyes) {
-        polishKayKitCharacter(gltf.scene, { smooth, glowEyes, faction });
+        polishKayKitCharacter(gltf.scene, {
+          smooth,
+          glowEyes,
+          faction,
+          sharedUniforms: this.factionUniforms[faction],
+          eyeMatList: glowEyes ? this.eyeMats : null,
+        });
       }
       const entry = { scene: gltf.scene, clips: gltf.animations || [] };
       this.cache.set(key, entry);
@@ -499,7 +832,7 @@ export class GlbPieceManager {
       const slot = model.getObjectByName('handslotl') ? 'handslotl' : 'handslot.l';
       mountKayKitSocketProp(model, slot, this.cache.get(opts.leftWeapon)?.scene, opts.leftOpts || {});
     }
-    if (opts.crown) addBoneCrown(model, 'b', 1.15, 1.05);
+    if (opts.crown) addBoneCrown(model, 'b', 1.15, 1.05, PALETTE_CONFIGS[this.palette], this.accentMats);
 
     const { mixer, actions } = this.wireCharacterMixer(model, entry.clips, {
       idleNames: opts.idleNames || ['Idle_Combat', 'Idle'],
@@ -515,7 +848,7 @@ export class GlbPieceManager {
     if (!entry) return null;
     const model = cloneSkinned(entry.scene);
     applyLoadout(model, loadoutKey);
-    if (opts.crown) addBoneCrown(model, 'w', assetName === 'Knight' ? 1.06 : 0.90, assetName === 'Knight' ? 1.05 : 0.88);
+    if (opts.crown) addBoneCrown(model, 'w', assetName === 'Knight' ? 1.06 : 0.90, assetName === 'Knight' ? 1.05 : 0.88, PALETTE_CONFIGS[this.palette], this.accentMats);
 
     const { mixer, actions } = this.wireCharacterMixer(model, entry.clips, {
       idleNames: opts.idleNames || ['Idle'],
@@ -575,7 +908,7 @@ export class GlbPieceManager {
         blanketWrap.scale.setScalar(inv);
         blanketWrap.quaternion.copy(invQ);
         blanketWrap.position.copy(new THREE.Vector3(0, -0.04, -0.02).applyQuaternion(invQ).multiplyScalar(inv));
-        blanketWrap.add(createRoyalSaddleBlanket(color));
+        blanketWrap.add(createRoyalSaddleBlanket(color, PALETTE_CONFIGS[this.palette], this.accentMats));
         saddleBone.add(blanketWrap);
 
         const riderRes =
@@ -723,6 +1056,19 @@ export class GlbPieceManager {
 
     facing.add(model);
 
+    // Optional high-contrast shape-coded badge sprite (● White/Blue vs ◆ Dark/Orange)
+    const badgeMat = new THREE.SpriteMaterial({
+      map: this.getBadgeTexture(type, color),
+      transparent: true,
+      depthTest: false,
+    });
+    const badge = new THREE.Sprite(badgeMat);
+    badge.position.set(0, targetH + 0.44, 0);
+    badge.scale.set(0.60, 0.60, 1);
+    badge.renderOrder = 20;
+    badge.visible = false;
+    root.add(badge);
+
     root.userData = {
       type,
       color,
@@ -730,6 +1076,7 @@ export class GlbPieceManager {
       hasRiggedClips: true,
       facing,
       model,
+      badge,
       mixer,
       extraMixers,
       actions,
@@ -737,7 +1084,7 @@ export class GlbPieceManager {
       heroRig: null,
       rig: null,
       palette: {
-        magic: color === 'w' ? '#38f6d2' : '#fb7185',
+        magic: (PALETTE_CONFIGS[this.palette] || PALETTE_CONFIGS.colorblind)[color].magic,
       },
       phase: Math.random() * Math.PI * 2,
       baseY: 0,

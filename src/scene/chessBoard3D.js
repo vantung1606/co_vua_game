@@ -28,6 +28,13 @@ export class ChessBoard3D {
     this.moveIndicators = [];
     this.captureRings = [];
     this.checkRing = null;
+    this.palette = 'colorblind';
+    this.captureColor = '#f97316';
+    this.hintColor = '#38bdf8';
+    this.dotColor = '#38bdf8';
+    this.tileTextures = {};
+    this.whiteGemMats = [];
+    this.blackGemMats = [];
 
     this.build();
     this.group.add(this.lastMoveGroup, this.hintGroup, this.markerGroup, this.checkGroup);
@@ -35,22 +42,30 @@ export class ChessBoard3D {
   }
 
   build() {
-    const lightTex = createTurfTexture('light');
-    const darkTex = createTurfTexture('dark');
+    this.tileTextures = {
+      light: createTurfTexture('light'),
+      dark: createTurfTexture('dark'),
+      ivory: createTurfTexture('ivory'),
+      slate: createTurfTexture('slate'),
+      monoLight: createTurfTexture('mono-light'),
+      monoDark: createTurfTexture('mono-dark'),
+    };
     const borderTex = createStoneTexture(707, true);
 
-    const lightMat = new THREE.MeshStandardMaterial({
-      map: lightTex,
+    this.lightMat = new THREE.MeshStandardMaterial({
+      map: this.tileTextures.ivory,
       roughness: 0.78,
       metalness: 0.04,
       envMapIntensity: 0.45,
     });
-    const darkMat = new THREE.MeshStandardMaterial({
-      map: darkTex,
+    this.darkMat = new THREE.MeshStandardMaterial({
+      map: this.tileTextures.slate,
       roughness: 0.76,
       metalness: 0.05,
       envMapIntensity: 0.45,
     });
+    const lightMat = this.lightMat;
+    const darkMat = this.darkMat;
 
     // Stepped warm sandstone royal courtyard foundation matching KayKit aesthetics!
     const outerStep = new THREE.Mesh(
@@ -85,17 +100,19 @@ export class ChessBoard3D {
       this.group.add(bar);
     });
 
-    // Subtle faction crest stripes (Sapphire behind White rank 1, Crimson behind Black rank 8!)
+    // Subtle faction crest stripes (Sapphire/White behind White rank 1, Amber/Crimson behind Black rank 8!)
+    this.whiteStripeMat = new THREE.MeshStandardMaterial({ color: '#0284c7', emissive: '#0369a1', emissiveIntensity: 0.45, roughness: 0.42 });
     const whiteStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(SQUARE_SIZE * 8 + 0.18, 0.06, 0.12),
-      new THREE.MeshStandardMaterial({ color: '#2563eb', emissive: '#1d4ed8', emissiveIntensity: 0.35, roughness: 0.45 })
+      new THREE.BoxGeometry(SQUARE_SIZE * 8 + 0.18, 0.06, 0.14),
+      this.whiteStripeMat
     );
     whiteStripe.position.set(0, -0.035, SQUARE_SIZE * 4 + 0.72);
     this.group.add(whiteStripe);
 
+    this.blackStripeMat = new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#c2410c', emissiveIntensity: 0.55, roughness: 0.42 });
     const blackStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(SQUARE_SIZE * 8 + 0.18, 0.06, 0.12),
-      new THREE.MeshStandardMaterial({ color: '#e11d48', emissive: '#9f1239', emissiveIntensity: 0.38, roughness: 0.45 })
+      new THREE.BoxGeometry(SQUARE_SIZE * 8 + 0.18, 0.06, 0.14),
+      this.blackStripeMat
     );
     blackStripe.position.set(0, -0.035, -SQUARE_SIZE * 4 - 0.72);
     this.group.add(blackStripe);
@@ -103,19 +120,20 @@ export class ChessBoard3D {
     // 4 carved stone-and-gold corner finials anchoring the arena
     const cornerOff = SQUARE_SIZE * 4 + 0.56;
     [
-      [-cornerOff, -cornerOff, '#e11d48'],
-      [ cornerOff, -cornerOff, '#e11d48'],
-      [-cornerOff,  cornerOff, '#2563eb'],
-      [ cornerOff,  cornerOff, '#2563eb'],
-    ].forEach(([cx, cz, gemCol]) => {
+      [-cornerOff, -cornerOff, 'b'],
+      [ cornerOff, -cornerOff, 'b'],
+      [-cornerOff,  cornerOff, 'w'],
+      [ cornerOff,  cornerOff, 'w'],
+    ].forEach(([cx, cz, side]) => {
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.30, 0.22, 8), trimMat);
       cap.position.set(cx, 0.04, cz);
       cap.castShadow = true;
       this.group.add(cap);
-      const gem = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.14, 1),
-        new THREE.MeshStandardMaterial({ color: gemCol, emissive: gemCol, emissiveIntensity: 0.85, roughness: 0.16, metalness: 0.3 })
-      );
+      const gemCol = side === 'w' ? '#38bdf8' : '#f97316';
+      const gemMat = new THREE.MeshStandardMaterial({ color: gemCol, emissive: gemCol, emissiveIntensity: 0.9, roughness: 0.16, metalness: 0.3 });
+      if (side === 'w') this.whiteGemMats.push(gemMat);
+      else this.blackGemMats.push(gemMat);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 1), gemMat);
       gem.position.set(cx, 0.26, cz);
       this.group.add(gem);
     });
@@ -172,16 +190,63 @@ export class ChessBoard3D {
     this.selectedRing.position.y = 0.025;
     this.group.add(this.selectedRing);
 
-    // Check pulsing crimson ring
+    // Check pulsing high-contrast ring (amber-orange in colorblind mode!)
     const chkGeo = new THREE.RingGeometry(0.55, 0.78, 32);
     chkGeo.rotateX(-Math.PI / 2);
     this.checkRing = new THREE.Mesh(
       chkGeo,
-      new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.92, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.95, side: THREE.DoubleSide })
     );
     this.checkRing.visible = false;
     this.checkRing.position.y = 0.032;
     this.checkGroup.add(this.checkRing);
+  }
+
+  setPalette(mode = 'colorblind') {
+    this.palette = mode;
+    if (mode === 'classic') {
+      this.lightMat.map = this.tileTextures.light;
+      this.darkMat.map = this.tileTextures.dark;
+      this.whiteStripeMat.color.set('#2563eb');
+      this.whiteStripeMat.emissive.set('#1d4ed8');
+      this.blackStripeMat.color.set('#e11d48');
+      this.blackStripeMat.emissive.set('#9f1239');
+      this.whiteGemMats.forEach((m) => { m.color.set('#2563eb'); m.emissive.set('#2563eb'); });
+      this.blackGemMats.forEach((m) => { m.color.set('#e11d48'); m.emissive.set('#e11d48'); });
+      this.dotColor = '#38bdf8';
+      this.captureColor = '#f43f5e';
+      this.checkRing.material.color.set('#ef4444');
+      this.selectedRing.material.color.set('#facc15');
+    } else if (mode === 'mono') {
+      this.lightMat.map = this.tileTextures.monoLight;
+      this.darkMat.map = this.tileTextures.monoDark;
+      this.whiteStripeMat.color.set('#f8fafc');
+      this.whiteStripeMat.emissive.set('#cbd5e1');
+      this.blackStripeMat.color.set('#1e293b');
+      this.blackStripeMat.emissive.set('#0f172a');
+      this.whiteGemMats.forEach((m) => { m.color.set('#f8fafc'); m.emissive.set('#e2e8f0'); });
+      this.blackGemMats.forEach((m) => { m.color.set('#334155'); m.emissive.set('#64748b'); });
+      this.dotColor = '#ffffff';
+      this.captureColor = '#facc15';
+      this.checkRing.material.color.set('#facc15');
+      this.selectedRing.material.color.set('#ffffff');
+    } else {
+      // High-contrast Okabe-Ito colorblind-safe Blue vs Orange-Amber + Slate board!
+      this.lightMat.map = this.tileTextures.ivory;
+      this.darkMat.map = this.tileTextures.slate;
+      this.whiteStripeMat.color.set('#0284c7');
+      this.whiteStripeMat.emissive.set('#0369a1');
+      this.blackStripeMat.color.set('#f97316');
+      this.blackStripeMat.emissive.set('#c2410c');
+      this.whiteGemMats.forEach((m) => { m.color.set('#38bdf8'); m.emissive.set('#0ea5e9'); });
+      this.blackGemMats.forEach((m) => { m.color.set('#fb923c'); m.emissive.set('#ea580c'); });
+      this.dotColor = '#38bdf8';
+      this.captureColor = '#f97316';
+      this.checkRing.material.color.set('#f97316');
+      this.selectedRing.material.color.set('#fde047');
+    }
+    this.lightMat.needsUpdate = true;
+    this.darkMat.needsUpdate = true;
   }
 
   clearSelection() {
@@ -204,19 +269,26 @@ export class ChessBoard3D {
     dotGeo.rotateX(-Math.PI / 2);
     const haloGeo = new THREE.RingGeometry(0.28, 0.36, 24);
     haloGeo.rotateX(-Math.PI / 2);
-    const capGeo = new THREE.RingGeometry(0.54, 0.72, 28);
+    // Double square/diamond corner frame for capture targets (shape differs from circular move dots!)
+    const capGeo = new THREE.RingGeometry(0.52, 0.72, 4);
     capGeo.rotateX(-Math.PI / 2);
+    capGeo.rotateY(Math.PI / 4);
+    const capInnerGeo = new THREE.RingGeometry(0.36, 0.44, 4);
+    capInnerGeo.rotateX(-Math.PI / 2);
+    capInnerGeo.rotateY(Math.PI / 4);
 
-    const dotMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.88 });
-    const haloMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.6 });
-    const capMat = new THREE.MeshBasicMaterial({ color: '#f43f5e', transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+    const dotMat = new THREE.MeshBasicMaterial({ color: this.dotColor, transparent: true, opacity: 0.92 });
+    const haloMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.68 });
+    const capMat = new THREE.MeshBasicMaterial({ color: this.captureColor, transparent: true, opacity: 0.96, side: THREE.DoubleSide });
 
     for (const move of legalMoves) {
       const mPos = squareToWorldPos(move.to);
       if (move.captured) {
         const ring = new THREE.Mesh(capGeo, capMat);
         ring.position.set(mPos.x, 0.028, mPos.z);
-        this.markerGroup.add(ring);
+        const inner = new THREE.Mesh(capInnerGeo, haloMat);
+        inner.position.set(mPos.x, 0.030, mPos.z);
+        this.markerGroup.add(ring, inner);
         this.captureRings.push(ring);
       } else {
         const dot = new THREE.Mesh(dotGeo, dotMat);

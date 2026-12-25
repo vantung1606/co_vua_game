@@ -33,6 +33,27 @@
         </div>
 
         <div class="mode-group">
+          <div class="mode-label">Thời gian mỗi bên</div>
+          <div class="pill-row wrap-row">
+            <button class="pill" data-time="0">∞</button>
+            <button class="pill" data-time="180">3p</button>
+            <button class="pill" data-time="300">5p</button>
+            <button class="pill active" data-time="600">10p</button>
+            <button class="pill" data-time="900">15p</button>
+            <button class="pill" data-time="1800">30p</button>
+          </div>
+        </div>
+
+        <div class="mode-group">
+          <div class="mode-label">Màu sắc quân cờ</div>
+          <div class="pill-row">
+            <button class="pill active" data-palette-start="colorblind">Xanh – Cam (Rõ nét)</button>
+            <button class="pill" data-palette-start="mono">Trắng – Đen</button>
+            <button class="pill" data-palette-start="classic">Cổ điển</button>
+          </div>
+        </div>
+
+        <div class="mode-group">
           <div class="mode-label">Tốc độ giao chiến</div>
           <div class="pill-row">
             <button class="pill active" data-speed="cinematic">Điện ảnh</button>
@@ -52,7 +73,10 @@
         <div class="faction-chip white" id="chip-white">
           <span class="dot"></span>
           <div class="chip-text">
-            <strong>Anh Hùng · Trắng</strong>
+            <div class="chip-head">
+              <strong>Anh Hùng</strong>
+              <span class="clock-pill" id="clock-white">10:00</span>
+            </div>
             <div class="captured-row" id="cap-by-white"></div>
           </div>
         </div>
@@ -64,7 +88,10 @@
 
         <div class="faction-chip black" id="chip-black">
           <div class="chip-text" style="text-align:right">
-            <strong>Quân Xương · Đen</strong>
+            <div class="chip-head end">
+              <span class="clock-pill" id="clock-black">10:00</span>
+              <strong>Quân Xương</strong>
+            </div>
             <div class="captured-row" id="cap-by-black" style="justify-content:flex-end"></div>
           </div>
           <span class="dot"></span>
@@ -83,18 +110,118 @@
         <div class="move-list" id="move-list"></div>
       </aside>
 
-      <!-- Bottom Control Dock -->
+      <!-- Bottom Single-Row Control Dock -->
       <div class="control-dock">
-        <button id="btn-hint" class="dock-btn" title="Gợi ý nước đi hay">💡 Gợi ý</button>
-        <button id="btn-undo" class="dock-btn" title="Hoàn tác nước đi">↩ Đi lại</button>
-        <button id="btn-cam-tactical" class="dock-btn" title="Góc nhìn chiến thuật">🎥 Chiến thuật</button>
-        <button id="btn-cam-top" class="dock-btn" title="Nhìn từ trên xuống">🗺 Trên cao</button>
-        <button id="btn-flip" class="dock-btn" title="Đảo góc bàn cờ">🔄 Xoay bàn</button>
-        <button id="btn-badges" class="dock-btn" title="Hiện / Ẩn ký hiệu quân cờ">♟ Ký hiệu</button>
-        <button id="btn-speed" class="dock-btn" title="Tốc độ giao chiến">⚔ Điện ảnh</button>
-        <button id="btn-quality" class="dock-btn" title="Chất lượng đồ họa (Mượt / Cân bằng / Cao)">⚙ Cân bằng</button>
-        <button id="btn-sound" class="dock-btn active" title="Bật / Tắt âm thanh">🔊 Âm</button>
-        <button id="btn-restart" class="dock-btn danger" title="Ván mới">⟳ Ván mới</button>
+        <button id="btn-hint" class="dock-btn" title="Gợi ý nước đi hay">💡 <span>Gợi ý</span></button>
+        <button id="btn-undo" class="dock-btn" title="Hoàn tác nước đi">↩ <span>Đi lại</span></button>
+        <button id="btn-cam-toggle" class="dock-btn" title="Đổi góc nhìn Chiến thuật / Trên cao">🎥 <span>Trên cao</span></button>
+        <button id="btn-flip" class="dock-btn" title="Đảo góc bàn cờ">🔄 <span>Xoay bàn</span></button>
+        <button id="btn-settings" class="dock-btn" title="Mở cài đặt trò chơi">⚙ <span>Cài đặt</span></button>
+        <button id="btn-restart" class="dock-btn danger" title="Bắt đầu ván mới">⟳ <span>Ván mới</span></button>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="modal hidden">
+      <div class="modal-card settings-card">
+        <div class="settings-head">
+          <h3>⚙ Cài Đặt Trò Chơi</h3>
+          <button id="btn-settings-close-x" class="icon-btn" title="Đóng">✕</button>
+        </div>
+
+        <div class="setting-section">
+          <div class="mode-label">Thời gian thi đấu mỗi bên</div>
+          <div class="pill-row wrap-row">
+            <button class="pill" data-set-time="0">∞</button>
+            <button class="pill" data-set-time="180">3p</button>
+            <button class="pill" data-set-time="300">5p</button>
+            <button class="pill" data-set-time="600">10p</button>
+            <button class="pill" data-set-time="900">15p</button>
+            <button class="pill" data-set-time="1800">30p</button>
+          </div>
+          <div class="time-custom-row">
+            <label>
+              Phút
+              <input id="input-time-min" type="number" min="0" max="180" value="10" />
+            </label>
+            <label>
+              +Giây / nước
+              <input id="input-time-inc" type="number" min="0" max="60" value="0" />
+            </label>
+            <button id="btn-apply-time" class="dock-btn active">Áp dụng</button>
+          </div>
+          <div class="setting-hint" id="time-hint">Đặt 0 phút = không giới hạn. Bấm Áp dụng để đặt lại đồng hồ ván hiện tại.</div>
+        </div>
+
+        <div class="setting-section">
+          <div class="mode-label">Bảng màu quân cờ (Hỗ trợ mù màu)</div>
+          <div class="palette-grid">
+            <button class="palette-card" data-palette="colorblind">
+              <div class="swatches">
+                <span class="sw sw-circle" style="background:#eef6ff;border-color:#0284c7"></span>
+                <span class="sw sw-diamond" style="background:#18181b;border-color:#f97316"></span>
+              </div>
+              <strong>Xanh – Cam</strong>
+              <small>Rõ nét · Khuyên dùng</small>
+            </button>
+            <button class="palette-card" data-palette="mono">
+              <div class="swatches">
+                <span class="sw sw-circle" style="background:#ffffff;border-color:#0f172a"></span>
+                <span class="sw sw-diamond" style="background:#09090b;border-color:#e2e8f0"></span>
+              </div>
+              <strong>Trắng – Đen</strong>
+              <small>Tương phản sáng tối</small>
+            </button>
+            <button class="palette-card" data-palette="classic">
+              <div class="swatches">
+                <span class="sw sw-circle" style="background:#fff7e0;border-color:#2563eb"></span>
+                <span class="sw sw-diamond" style="background:#4a1d24;border-color:#fb7185"></span>
+              </div>
+              <strong>Cổ điển</strong>
+              <small>Xanh lá – Đỏ</small>
+            </button>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="mode-label">Hiển thị & Điều khiển</div>
+          <div class="setting-row">
+            <span>Ký hiệu quân cờ (● / ◆)</span>
+            <button id="btn-badges" class="dock-btn">Tắt</button>
+          </div>
+          <div class="setting-row">
+            <span>Âm thanh</span>
+            <button id="btn-sound" class="dock-btn active">🔊 Bật</button>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="mode-label">Góc nhìn Camera</div>
+          <div class="pill-row">
+            <button class="pill" id="btn-cam-tactical">🎥 Chiến thuật</button>
+            <button class="pill" id="btn-cam-top">🗺 Trên cao</button>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="mode-label">Tốc độ giao chiến</div>
+          <div class="pill-row">
+            <button class="pill" data-set-speed="cinematic">Điện ảnh</button>
+            <button class="pill" data-set-speed="fast">Nhanh</button>
+            <button class="pill" data-set-speed="instant">Tức thì</button>
+          </div>
+        </div>
+
+        <div class="setting-section">
+          <div class="mode-label">Chất lượng đồ họa</div>
+          <div class="pill-row">
+            <button class="pill" data-set-quality="smooth">Mượt</button>
+            <button class="pill" data-set-quality="balanced">Cân bằng</button>
+            <button class="pill" data-set-quality="high">Cao</button>
+          </div>
+        </div>
+
+        <button id="btn-settings-close" class="btn-primary">Hoàn tất</button>
       </div>
     </div>
 
