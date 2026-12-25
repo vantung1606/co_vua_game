@@ -3,6 +3,8 @@
 Game cờ vua 3D trên nền **Three.js + Vite + chess.js**, backend **Node.js (`node:http` + `ws`) + PostgreSQL (`pg`)**, chuẩn luật FIDE đầy đủ (nhập thành, bắt tốt qua đường, phong cấp, chiếu, chiếu hết, hòa cờ), đấu AI 3 cấp độ, 2 người chơi cùng máy và chơi Online thời gian thực.
 
 ## Nhân vật & Thế giới 3D (CC0)
+- **Mười bộ quân cờ**, mở sẵn cho mọi người. Bộ mặc định Medieval Kingdom dùng nhân vật KayKit dưới đây; chín bộ còn lại dựng bằng mã.
+- **Cửa hàng:** nhân vật, bàn cờ, sân đấu, cảnh quan và gói, đều dùng thật trong ván đấu. Danh sách đầy đủ: [ASSET_CATALOG.md](ASSET_CATALOG.md).
 - **Phe Trắng (Liên Minh Anh Hùng):** `KayKit Adventurers` (CC0) — `Rogue_Hooded`, `Barbarian`, `Mage`, `Rogue`, `Knight` + ngựa trắng `Horse_White` (Quaternius CC0).
 - **Phe Đen (Quân Đoàn Xương):** `KayKit Skeletons` (CC0) — `Skeleton_Minion`, `Skeleton_Warrior`, `Skeleton_Mage`, `Skeleton_Rogue` + ngựa ô `Horse` (Quaternius CC0).
 - **Khung cảnh:** `KayKit Medieval Hexagon Pack` (CC0) — lâu đài, tháp canh, doanh trại, cối xay gió, rào đá, đồi núi & cây xanh + cỏ hoa thảo nguyên.
@@ -24,8 +26,9 @@ Mở `http://localhost:5175`.
 
 ## Kiểm thử & Build production
 ```bash
+npm run build      # một ca kiểm thử cần dist/
 npm test
-npm run build
+npm run test:e2e   # cần Chrome; chạy trên bản build
 npm start
 ```
 
@@ -39,7 +42,13 @@ npm start
 - `ALLOWED_ORIGINS`: Danh sách origin cho phép CORS/WS, phân tách bằng dấu phẩy (cùng domain/same-origin luôn được phép).
 - `ROOM_FINISHED_TTL_MS` / `ROOM_WAITING_TTL_MS`: Thời gian giữ phòng không có socket trong RAM trước khi giải phóng (mặc định 5 phút / 15 phút; dữ liệu vẫn còn trong DB).
 - `DATA_DIR`: Ghi đè thư mục lưu trữ `local-json` khi dev/test (mặc định `./data`).
+- `RESEND_API_KEY`, `MAIL_FROM`, `PUBLIC_BASE_URL`: Gửi email đặt lại mật khẩu qua Resend. Thiếu hai biến đầu thì email **không được gửi**.
+- `STARTING_GOLD`, `STARTING_GEMS`, `DAILY_GOLD`, `DAILY_GEMS`: Quà khởi đầu và quà mỗi ngày (mặc định `150`, `5`, `40`, `1`).
+- `TEST_DATABASE_URL`: Chỉ khi kiểm thử, chạy thêm bộ kiểm thử tài khoản trên PostgreSQL thật. Dùng một cơ sở dữ liệu trống.
 - `ALLOW_JSON_FALLBACK`: Chỉ dùng ngoài production (`true`) nếu cố ý muốn fallback về JSON khi Postgres local chưa bật.
+
+## Tài liệu
+[Khảo sát](PROJECT_AUDIT.md) · [Báo cáo triển khai](IMPLEMENTATION_REPORT.md) · [API](API_DOCUMENTATION.md) · [Cơ sở dữ liệu](DATABASE_DOCUMENTATION.md) · [Kiểm thử](TEST_REPORT.md) · [Vật phẩm 3D](ASSET_CATALOG.md) · [Vận hành](DEPLOYMENT.md)
 
 ## Deploy lên Railway
 Repo chạy bằng multi-stage `Dockerfile` (`node:20-alpine` build `dist/` → `node:20-alpine` chạy `node server/index.js` với user non-root `node`, `HEALTHCHECK` tới `/api/health`, phục vụ static + REST API + WebSocket `/ws` + PostgreSQL migrations có version).

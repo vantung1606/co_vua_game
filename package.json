@@ -12,15 +12,19 @@
     "start": "node server/index.js",
     "validate:assets": "node scripts/validate_assets.mjs",
     "loadtest": "node scripts/load_test.mjs",
-    "test": "node --test tests/rules.test.js tests/security.test.js tests/phase2.test.js tests/phase3_8.test.js tests/server.integration.test.js"
+    "test": "node --test tests/rules.test.js tests/security.test.js tests/phase2.test.js tests/phase3_8.test.js tests/server.integration.test.js tests/accounts.test.js tests/catalog.test.js tests/cosmetics3d.test.js tests/scenery3d.test.js tests/static.test.js",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/be-vietnam-pro": "^5.3.1",
+    "@fontsource/yeseva-one": "^5.3.1",
     "chess.js": "^1.0.0-beta.8",
     "pg": "^8.13.1",
     "three": "^0.170.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "vite": "^6.0.0"
   }
 }

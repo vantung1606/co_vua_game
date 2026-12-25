@@ -50,11 +50,11 @@ function extractCookie(headers) {
   return sc[0].split(';')[0];
 }
 
-test('scrypt password hashing and structured logger secret redaction', () => {
-  const h = hashPassword('StrongPass!23');
+test('scrypt password hashing and structured logger secret redaction', async () => {
+  const h = await hashPassword('StrongPass!23');
   assert.ok(h.startsWith('scrypt:'));
-  assert.equal(verifyPassword('StrongPass!23', h), true);
-  assert.equal(verifyPassword('WrongPass!23', h), false);
+  assert.equal(await verifyPassword('StrongPass!23', h), true);
+  assert.equal(await verifyPassword('WrongPass!23', h), false);
 
   const lines = [];
   const orig = console.info;
@@ -170,6 +170,8 @@ test('Phase 3-6 end-to-end: auth, guest merge, wallet/shop/inventory, abandon, r
       username: 'alice_01',
       password: 'StrongPassword123',
       displayName: 'Alice Real',
+      email: 'alice@example.com',
+      acceptTerms: true,
       guestPlayerToken: aliceGuestToken,
     },
   });
@@ -183,7 +185,7 @@ test('Phase 3-6 end-to-end: auth, guest merge, wallet/shop/inventory, abandon, r
   const dupReg = await httpReq(port, {
     method: 'POST', urlPath: '/api/v1/auth/register',
     headers: { 'Content-Type': 'application/json' },
-    body: { username: 'alice_01', password: 'StrongPassword123' },
+    body: { username: 'alice_01', password: 'StrongPassword123', email: 'other@example.com', acceptTerms: true },
   });
   assert.equal(dupReg.status, 409);
 
@@ -212,7 +214,7 @@ test('Phase 3-6 end-to-end: auth, guest merge, wallet/shop/inventory, abandon, r
   });
   assert.equal(unownedEquip.status, 403);
 
-  // Concurrent purchases of 120-xu board + 80-xu effect when balance=150 -> only 1 succeeds, balance never negative!
+  // Concurrent purchases of 120-gold board + 100-gold character when balance=150 -> only 1 succeeds, balance never negative!
   const [buyA, buyB] = await Promise.all([
     httpReq(port, {
       method: 'POST', urlPath: '/api/v1/shop/purchases',
@@ -222,7 +224,7 @@ test('Phase 3-6 end-to-end: auth, guest merge, wallet/shop/inventory, abandon, r
     httpReq(port, {
       method: 'POST', urlPath: '/api/v1/shop/purchases',
       headers: { 'Content-Type': 'application/json', Cookie: aliceCookie, 'Idempotency-Key': 'idem_glow_001' },
-      body: { itemId: 'effect_royal_glow' },
+      body: { itemId: 'char_ranger' },
     }),
   ]);
   const statuses = [buyA.status, buyB.status].sort();
@@ -230,7 +232,7 @@ test('Phase 3-6 end-to-end: auth, guest merge, wallet/shop/inventory, abandon, r
 
   // Retry exact idempotency key returns duplicate=true, no double charge!
   const winnerKey = buyA.status === 201 ? 'idem_dunes_001' : 'idem_glow_001';
-  const winnerItem = buyA.status === 201 ? 'board_obsidian_dunes' : 'effect_royal_glow';
+  const winnerItem = buyA.status === 201 ? 'board_obsidian_dunes' : 'char_ranger';
   const retry = await httpReq(port, {
     method: 'POST', urlPath: '/api/v1/shop/purchases',
     headers: { 'Content-Type': 'application/json', Cookie: aliceCookie, 'Idempotency-Key': winnerKey },
@@ -239,9 +241,9 @@ test('Phase 3-6 end-to-end: auth, guest merge, wallet/shop/inventory, abandon, r
   assert.equal(retry.status, 200);
   assert.equal(retry.json().duplicate, true);
 
-  // Wallet balance must be exact (150 - 120 = 30 OR 150 - 80 = 70)
+  // Wallet balance must be exact (150 - 120 = 30 OR 150 - 100 = 50)
   const wallet = await httpReq(port, { urlPath: '/api/v1/wallet', headers: { Cookie: aliceCookie } });
-  const expectedBal = winnerItem === 'board_obsidian_dunes' ? 30 : 70;
+  const expectedBal = winnerItem === 'board_obsidian_dunes' ? 30 : 50;
   assert.equal(wallet.json().balance, expectedBal);
 
   // Equip purchased item and verify persistence across logout -> login
@@ -269,6 +271,6 @@ test('Phase 3-6 end-to-end: auth, guest merge, wallet/shop/inventory, abandon, r
     body: { username: 'alice_01', password: 'StrongPassword123' },
   });
   assert.equal(loginRes.status, 200);
-  const slot = winnerItem === 'board_obsidian_dunes' ? 'board' : 'effect';
+  const slot = winnerItem === 'board_obsidian_dunes' ? 'board' : 'character';
   assert.equal(loginRes.json().user.equipped[slot], winnerItem);
 });

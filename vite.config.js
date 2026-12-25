@@ -17,5 +17,12 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        // The 3D library changes far less often than the game, so browsers can keep it.
+        manualChunks: { three: ['three'] },
+      },
+    },
   },
 });

@@ -1,14 +1,15 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Chess } from 'chess.js';
 import { ChessDatabase } from './db.js';
 import { createLogger } from './logger.js';
-import { SESSION_COOKIE_NAME, buildSessionCookie, parseCookies } from './modules/auth.js';
-import { EconomyError } from './modules/economy.js';
+import { createAccountRoutes, sessionTokenFrom } from './routes/accountRoutes.js';
+import { AuthService } from './services/authService.js';
+import { createMailer } from './services/mailer.js';
+import { ShopService } from './services/shopService.js';
 import {
   createRateLimiter,
   generatePlayerToken,
@@ -24,6 +25,8 @@ import {
   setSecurityHeaders,
 } from './security.js';
 
+import { createGzipCache, fileTag } from './staticFiles.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT || 8080);
@@ -38,6 +41,7 @@ const ROOM_WAITING_TTL_MS = Math.max(50, Number(process.env.ROOM_WAITING_TTL_MS 
 const CLOCK_INTERVAL_MS = Math.max(50, Number(process.env.CLOCK_INTERVAL_MS || 1000));
 const ABANDON_GRACE_MS = Math.max(100, Number(process.env.ABANDON_GRACE_MS || 90_000));
 const logger = createLogger('steppe-server');
+const gzipCache = createGzipCache();
 const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.xml', '.txt', '.svg', '.gltf', '.glb']);
 
 const MIME = {
@@ -52,6 +56,7 @@ const MIME = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
@@ -119,68 +124,21 @@ function applyCorsHeaders(req, res) {
   }
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Idempotency-Key');
   return true;
 }
 
 const roomPostLimiter = createRateLimiter({ maxRequests: 10, windowMs: 60_000 });
-const authLimiter = createRateLimiter({ maxRequests: 12, windowMs: 5 * 60_000 });
 const wsMessageLimiter = createRateLimiter({ maxRequests: 20, windowMs: 1_000 });
-
-function readJsonBody(req, res, maxBytes = MAX_POST_BODY_BYTES) {
-  return new Promise((resolve) => {
-    const chunks = [];
-    let bodyBytes = 0;
-    let done = false;
-    req.on('data', (chunk) => {
-      if (done) return;
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      bodyBytes += buf.length;
-      if (bodyBytes > maxBytes) {
-        done = true;
-        sendJsonHttp(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Dữ liệu gửi lên quá lớn.' });
-        req.resume();
-        resolve(null);
-        return;
-      }
-      chunks.push(buf);
-    });
-    req.on('end', () => {
-      if (done || res.writableEnded) return;
-      done = true;
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        const data = JSON.parse(raw || '{}');
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-          sendJsonHttp(res, 400, { error: 'VALIDATION_ERROR', message: 'Dữ liệu yêu cầu không hợp lệ.' });
-          resolve(null);
-          return;
-        }
-        resolve(data);
-      } catch {
-        sendJsonHttp(res, 400, { error: 'VALIDATION_ERROR', message: 'Dữ liệu yêu cầu không hợp lệ.' });
-        resolve(null);
-      }
-    });
-  });
-}
-
-function getSessionTokenFromReq(req) {
-  const cookies = parseCookies(req.headers.cookie);
-  if (cookies[SESSION_COOKIE_NAME]) return cookies[SESSION_COOKIE_NAME];
-  const auth = req.headers.authorization;
-  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
-    return auth.slice(7).trim();
-  }
-  return null;
-}
 
 function isSecureCookieReq(req) {
   return process.env.NODE_ENV === 'production' || req.headers['x-forwarded-proto'] === 'https';
 }
 
 const db = new ChessDatabase();
+let auth = null; // account services are created once the database is ready
+let accountRoutes = null;
 const activeRooms = new Map(); // code -> RoomState
 const randomQueue = []; // [{ ws, playerId, name, timeLimitSec, timeIncSec }]
 
@@ -390,6 +348,10 @@ async function getOrLoadRoom(code) {
 }
 
 function ensureWsPlayerKey(ws, presentedToken) {
+  if (ws.meta.accountKey) {
+    ws.meta.playerKey = ws.meta.accountKey;
+    return { playerKey: ws.meta.accountKey, issuedToken: null };
+  }
   if (ws.meta.playerKey && (!presentedToken || (isValidPlayerToken(presentedToken) && safeEqualString(hashPlayerToken(presentedToken), ws.meta.playerKey)))) {
     return { playerKey: ws.meta.playerKey, issuedToken: null };
   }
@@ -457,7 +419,10 @@ async function handleJoinRoom(ws, { presentedToken, playerKey: overrideKey = nul
     return;
   }
 
-  const presentedKey = overrideKey || (isValidPlayerToken(presentedToken) ? hashPlayerToken(presentedToken) : null);
+  const tokenKey = isValidPlayerToken(presentedToken) ? hashPlayerToken(presentedToken) : null;
+  // A seat taken as a guest stays reachable after signing in mid-match.
+  const holdsGuestSeat = tokenKey && [room.whitePlayerId, room.blackPlayerId].some((k) => safeEqualString(k, tokenKey));
+  const presentedKey = overrideKey || (holdsGuestSeat ? tokenKey : ws.meta.accountKey || tokenKey);
   let seat = null;
   let assignedKey = null;
   let issuedToken = overrideIssued;
@@ -532,7 +497,7 @@ const clockInterval = setInterval(async () => {
       }
     }
     roomPostLimiter.prune(now);
-    authLimiter.prune(now);
+    accountRoutes?.prune(now);
     wsMessageLimiter.prune(now);
     evictStaleRooms(now);
   } catch (err) {
@@ -565,148 +530,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    // ---- v1 Auth, Profile, Wallet, Shop & Inventory API ----
-    if (pathname === '/api/v1/auth/register' && req.method === 'POST') {
-      const ip = getClientIp(req);
-      if (!authLimiter.allow(`reg:${ip}`)) {
-        sendJsonHttp(res, 429, { error: 'RATE_LIMITED', message: 'Bạn thao tác quá nhanh, vui lòng thử lại sau.' });
-        return;
-      }
-      const data = await readJsonBody(req, res);
-      if (!data) return;
-      try {
-        const created = await db.registerUser({
-          username: data.username,
-          password: data.password,
-          displayName: data.displayName,
-          guestPlayerToken: data.guestPlayerToken || null,
-        });
-        res.setHeader('Set-Cookie', buildSessionCookie(created.sessionToken, { secure: isSecureCookieReq(req) }));
-        logger.info('auth_register', { userId: created.user.id });
-        sendJsonHttp(res, 201, { user: created.user });
-      } catch (err) {
-        if (err instanceof EconomyError) {
-          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
-        } else {
-          throw err;
-        }
-      }
-      return;
-    }
-
-    if (pathname === '/api/v1/auth/login' && req.method === 'POST') {
-      const ip = getClientIp(req);
-      const data = await readJsonBody(req, res);
-      if (!data) return;
-      if (!authLimiter.allow(`login:${ip}:${String(data.username || '').toLowerCase()}`)) {
-        sendJsonHttp(res, 429, { error: 'RATE_LIMITED', message: 'Thử đăng nhập quá nhiều lần, vui lòng chờ vài phút.' });
-        return;
-      }
-      try {
-        const logged = await db.loginUser({ username: data.username, password: data.password });
-        res.setHeader('Set-Cookie', buildSessionCookie(logged.sessionToken, { secure: isSecureCookieReq(req) }));
-        logger.info('auth_login', { userId: logged.user.id });
-        sendJsonHttp(res, 200, { user: logged.user });
-      } catch (err) {
-        if (err instanceof EconomyError) {
-          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
-        } else {
-          throw err;
-        }
-      }
-      return;
-    }
-
-    if (pathname === '/api/v1/auth/logout' && req.method === 'POST') {
-      const token = getSessionTokenFromReq(req);
-      await db.revokeSession(token);
-      res.setHeader('Set-Cookie', buildSessionCookie('', { secure: isSecureCookieReq(req), clear: true }));
-      sendJsonHttp(res, 200, { ok: true });
-      return;
-    }
-
-    if (pathname === '/api/v1/users/me' && req.method === 'GET') {
-      const user = await db.getUserBySession(getSessionTokenFromReq(req));
-      if (!user) {
-        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Chưa đăng nhập.' });
-        return;
-      }
-      sendJsonHttp(res, 200, { user });
-      return;
-    }
-
-    if (pathname === '/api/v1/catalog' && req.method === 'GET') {
-      const user = await db.getUserBySession(getSessionTokenFromReq(req));
-      const items = await db.listCatalogForUser(user?.id || null);
-      sendJsonHttp(res, 200, { items });
-      return;
-    }
-
-    if (pathname === '/api/v1/wallet' && req.method === 'GET') {
-      const user = await db.getUserBySession(getSessionTokenFromReq(req));
-      if (!user) {
-        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập.' });
-        return;
-      }
-      const wallet = await db.getWalletWithTransactions(user.id);
-      sendJsonHttp(res, 200, wallet);
-      return;
-    }
-
-    if (pathname === '/api/v1/shop/purchases' && req.method === 'POST') {
-      const user = await db.getUserBySession(getSessionTokenFromReq(req));
-      if (!user) {
-        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập để mua vật phẩm.' });
-        return;
-      }
-      const data = await readJsonBody(req, res);
-      if (!data) return;
-      const idemKey = req.headers['idempotency-key'] || data.idempotencyKey;
-      try {
-        const receipt = await db.purchaseItem({ userId: user.id, itemId: data.itemId, idempotencyKey: idemKey });
-        logger.info('shop_purchase', { userId: user.id, itemId: receipt.itemId, duplicate: receipt.duplicate });
-        sendJsonHttp(res, receipt.duplicate ? 200 : 201, receipt);
-      } catch (err) {
-        if (err instanceof EconomyError) {
-          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
-        } else {
-          throw err;
-        }
-      }
-      return;
-    }
-
-    if (pathname === '/api/v1/inventory' && req.method === 'GET') {
-      const user = await db.getUserBySession(getSessionTokenFromReq(req));
-      if (!user) {
-        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập.' });
-        return;
-      }
-      const inv = await db.getInventoryForUser(user.id);
-      sendJsonHttp(res, 200, inv);
-      return;
-    }
-
-    if (pathname === '/api/v1/inventory/equip' && req.method === 'POST') {
-      const user = await db.getUserBySession(getSessionTokenFromReq(req));
-      if (!user) {
-        sendJsonHttp(res, 401, { error: 'UNAUTHORIZED', message: 'Vui lòng đăng nhập.' });
-        return;
-      }
-      const data = await readJsonBody(req, res);
-      if (!data) return;
-      try {
-        const equipped = await db.equipItem({ userId: user.id, itemId: data.itemId });
-        sendJsonHttp(res, 200, { equipped });
-      } catch (err) {
-        if (err instanceof EconomyError) {
-          sendJsonHttp(res, err.status, { error: err.code, message: err.message });
-        } else {
-          throw err;
-        }
-      }
-      return;
-    }
+    if (isApi && await accountRoutes({
+      req, res, url, pathname, ip: getClientIp(req), secure: isSecureCookieReq(req),
+    })) return;
 
     if (pathname === '/api/health') {
       sendJsonHttp(res, 200, {
@@ -850,12 +676,25 @@ const server = http.createServer(async (req, res) => {
   } else if (ext) {
     res.setHeader('Cache-Control', 'public, max-age=86400');
   }
+  const tag = fileTag(fs.statSync(filePath));
+  res.setHeader('ETag', tag);
+  if (req.headers['if-none-match'] === tag) {
+    res.writeHead(304);
+    res.end();
+    return;
+  }
   const acceptEnc = String(req.headers['accept-encoding'] || '');
   const useGzip = COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/.test(acceptEnc);
   res.setHeader('Vary', 'Accept-Encoding');
   if (useGzip) {
-    res.writeHead(200, { 'Content-Type': mime, 'Content-Encoding': 'gzip' });
-    fs.createReadStream(filePath).pipe(zlib.createGzip({ level: 6 })).pipe(res);
+    try {
+      const body = await gzipCache.get(filePath, tag);
+      res.writeHead(200, { 'Content-Type': mime, 'Content-Encoding': 'gzip', 'Content-Length': body.length });
+      res.end(body);
+    } catch (err) {
+      console.error('[STATIC ERROR]', err);
+      sendJsonHttp(res, 500, { error: 'INTERNAL_SERVER_ERROR', message: 'Lỗi xử lý máy chủ.' });
+    }
   } else {
     res.writeHead(200, { 'Content-Type': mime });
     fs.createReadStream(filePath).pipe(res);
@@ -894,9 +733,9 @@ function isSocketSeatOwner(ws, room) {
   return safeEqualString(seatKey, ws.meta.playerKey);
 }
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   ws.isAlive = true;
-  ws.meta = { id: nextSocketId++, playerKey: null, name: 'Kỳ thủ', roomCode: null, color: null };
+  ws.meta = { id: nextSocketId++, playerKey: null, name: 'Kỳ thủ', roomCode: null, color: null, sessionToken: sessionTokenFrom(req) };
   ws.on('pong', () => {
     ws.isAlive = true;
   });
@@ -917,6 +756,10 @@ wss.on('connection', (ws) => {
     if (msg.name) ws.meta.name = cleanName(msg.name);
 
     try {
+      if (type === 'create_room' || type === 'join_room' || type === 'find_random') {
+        // A signed-in player is seated as their account on every device, not as that browser's guest.
+        ws.meta.accountKey = (await auth.accountFromToken(ws.meta.sessionToken))?.player_id || null;
+      }
       if (type === 'create_room') {
         const { playerKey, issuedToken } = ensureWsPlayerKey(ws, msg.playerToken);
         await createAndJoinRoom(ws, {
@@ -1142,6 +985,9 @@ try {
   console.error('[FATAL] Database initialization failed:', err.message);
   process.exit(1);
 }
+const shop = new ShopService(db.accounts);
+auth = new AuthService({ repo: db.accounts, shop, mailer: createMailer({ logger }), logger });
+accountRoutes = createAccountRoutes({ auth, shop, logger });
 server.listen(PORT, '0.0.0.0', () => {
   console.info(`[Steppe Chess Server] Listening on http://0.0.0.0:${PORT} (DB: ${db.mode})`);
 });

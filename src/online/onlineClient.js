@@ -208,69 +208,13 @@ export class OnlineClient {
     }
   }
 
-  async fetchJson(url, opts = {}) {
-    const r = await fetch(url, {
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-      ...opts,
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      const err = new Error(data.message || data.error || 'Yêu cầu thất bại.');
-      err.code = data.error;
-      err.status = r.status;
-      throw err;
-    }
-    return data;
-  }
-
-  getMe() {
-    return this.fetchJson('/api/v1/users/me');
-  }
-
-  register({ username, password, displayName }) {
-    return this.fetchJson('/api/v1/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ username, password, displayName, guestPlayerToken: this.playerToken }),
-    });
-  }
-
-  login({ username, password }) {
-    return this.fetchJson('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
-    });
-  }
-
-  logout() {
-    return this.fetchJson('/api/v1/auth/logout', { method: 'POST' });
-  }
-
-  getCatalog() {
-    return this.fetchJson('/api/v1/catalog');
-  }
-
-  getWallet() {
-    return this.fetchJson('/api/v1/wallet');
-  }
-
-  purchaseItem(itemId, idempotencyKey) {
-    return this.fetchJson('/api/v1/shop/purchases', {
-      method: 'POST',
-      headers: { 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ itemId, idempotencyKey }),
-    });
-  }
-
-  getInventory() {
-    return this.fetchJson('/api/v1/inventory');
-  }
-
-  equipItem(itemId) {
-    return this.fetchJson('/api/v1/inventory/equip', {
-      method: 'POST',
-      body: JSON.stringify({ itemId }),
-    });
+  /** After signing in or out, an idle connection is dropped so the next one carries the new session cookie. */
+  renewSession() {
+    if (this.roomCode || !this.ws) return;
+    this.manualDisconnect = true;
+    this.ws.onclose = null;
+    this.ws.close();
+    this.ws = null;
   }
 
   async listPublicRooms() {

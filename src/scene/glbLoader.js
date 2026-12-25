@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { createSoftParticleTexture } from './textures.js';
 import { PIECE_LABELS } from '../chess/rules.js';
+import { disposeSkeletons } from './skeletons.js';
 
 const SOFT_SHADOW_TEX = createSoftParticleTexture();
 
@@ -241,7 +242,21 @@ const ADVENTURER_LOADOUT = {
     show: ['Knife', 'Knife_Offhand', 'Rogue_Cape'],
     hide: ['1H_Crossbow', '2H_Crossbow', 'Throwable'],
   },
+  Ranger: {
+    show: ['2H_Crossbow', 'Rogue_Cape'],
+    hide: ['1H_Crossbow', 'Knife', 'Knife_Offhand', 'Throwable'],
+  },
 };
+
+/** How to load each model file. */
+function assetSpec(name) {
+  if (name === 'Horse_White' || name === 'Horse') return { url: `/models/cc0/${name}.glb`, opts: { isHorse: true, faction: name === 'Horse' ? 'b' : 'w' } };
+  if (KAYKIT_WEAPONS.includes(name)) return { url: `/models/kaykit/${name}.gltf`, opts: { smooth: true, faction: 'b' } };
+  const isSkel = name.startsWith('Skeleton_');
+  return { url: `/models/kaykit/${name}.glb`, opts: { smooth: true, glowEyes: isSkel, faction: isSkel ? 'b' : 'w' } };
+}
+
+const ARMY_ASSETS = [...KAYKIT_CHARS, ...KAYKIT_WEAPONS, 'Horse_White', 'Horse'];
 
 function findClip(clips, names) {
   if (!Array.isArray(clips) || clips.length === 0) return null;
@@ -758,6 +773,7 @@ export class GlbPieceManager {
   constructor() {
     this.loader = new GLTFLoader();
     this.cache = new Map();
+    this.pending = new Map(); // file name -> promise while downloading
     this.mixers = new Set();
     this.mixerPhase = new Map(); // mixer -> 0 | 1 | 2 (3-way staggered idle skinning!)
     this.priorityMixers = new Set(); // animating/dueling pieces always update at full 60Hz!
@@ -834,7 +850,7 @@ export class GlbPieceManager {
     }
     if (pieceMeshes) {
       for (const mesh of pieceMeshes.values()) {
-        if (mesh.userData?.palette) mesh.userData.palette.magic = cfg[mesh.userData.color].magic;
+        if (mesh.userData?.palette && !mesh.userData.isSculpted) mesh.userData.palette.magic = cfg[mesh.userData.color].magic;
         if (mesh.userData?.badge) {
           mesh.userData.badge.material.map = this.getBadgeTexture(mesh.userData.type, mesh.userData.color);
           mesh.userData.badge.material.needsUpdate = true;
@@ -843,52 +859,52 @@ export class GlbPieceManager {
     }
   }
 
-  async loadFile(key, url, { smooth = false, glowEyes = false, faction = 'w', isHorse = false } = {}) {
-    if (this.cache.has(key)) return this.cache.get(key);
-    try {
-      const gltf = await new Promise((resolve, reject) => {
-        this.loader.load(url, resolve, undefined, reject);
-      });
-      if (isHorse) {
-        polishHorseTemplate(gltf.scene, faction, this.horseMats, PALETTE_CONFIGS[this.palette]);
-      } else if (smooth || glowEyes) {
-        polishKayKitCharacter(gltf.scene, {
-          smooth,
-          glowEyes,
-          faction,
-          sharedUniforms: this.factionUniforms[faction],
-          eyeMatList: glowEyes ? this.eyeMats : null,
-        });
-      }
-      const entry = { scene: gltf.scene, clips: gltf.animations || [] };
-      this.cache.set(key, entry);
-      return entry;
-    } catch (err) {
-      console.warn(`[Model] Failed loading ${url}:`, err);
-      this.cache.set(key, null);
-      return null;
-    }
+  /** Loads one model file once; a failed download is forgotten so it can be retried. */
+  loadAsset(name) {
+    if (this.cache.has(name)) return Promise.resolve(this.cache.get(name));
+    if (!this.pending.has(name)) this.pending.set(name, this.fetchAsset(name).finally(() => this.pending.delete(name)));
+    return this.pending.get(name);
   }
 
-  async preloadAll() {
-    const tasks = [];
-    for (const c of KAYKIT_CHARS) {
-      const isSkel = c.startsWith('Skeleton_');
-      tasks.push(
-        this.loadFile(c, `/models/kaykit/${c}.glb`, {
-          smooth: true,
-          glowEyes: isSkel,
-          faction: isSkel ? 'b' : 'w',
-        })
-      );
+  async fetchAsset(name) {
+    const { url, opts } = assetSpec(name);
+    const gltf = await this.loader.loadAsync(url);
+    if (opts.isHorse) {
+      polishHorseTemplate(gltf.scene, opts.faction, this.horseMats, PALETTE_CONFIGS[this.palette]);
+    } else {
+      polishKayKitCharacter(gltf.scene, {
+        smooth: opts.smooth,
+        glowEyes: opts.glowEyes,
+        faction: opts.faction,
+        sharedUniforms: this.factionUniforms[opts.faction],
+        eyeMatList: opts.glowEyes ? this.eyeMats : null,
+      });
     }
-    for (const w of KAYKIT_WEAPONS) {
-      tasks.push(this.loadFile(w, `/models/kaykit/${w}.gltf`, { smooth: true, faction: 'b' }));
-    }
-    tasks.push(this.loadFile('Horse_White', '/models/cc0/Horse_White.glb', { isHorse: true, faction: 'w' }));
-    tasks.push(this.loadFile('Horse', '/models/cc0/Horse.glb', { isHorse: true, faction: 'b' }));
-    await Promise.all(tasks);
-    console.info(`[Models] Loaded ${this.getLoadedSummary().length} polished KayKit CC0 assets`);
+    const entry = { scene: gltf.scene, clips: gltf.animations || [] };
+    this.cache.set(name, entry);
+    return entry;
+  }
+
+  /**
+   * @param {string[]} names model file names @param {(ratio: number) => void} [onProgress]
+   * @returns {Promise<string[]>} the names that could not be loaded
+   */
+  async loadAssets(names, onProgress = () => {}) {
+    let done = 0;
+    const results = await Promise.allSettled(names.map((n) => this.loadAsset(n).finally(() => onProgress(++done / names.length))));
+    return names.filter((n, i) => {
+      if (results[i].status === 'rejected') console.warn(`[Model] ${n} failed to load`, results[i].reason);
+      return results[i].status === 'rejected';
+    });
+  }
+
+  /** Everything the animated Medieval Kingdom armies need. */
+  preloadAll(onProgress) {
+    return this.loadAssets(ARMY_ASSETS, onProgress);
+  }
+
+  get armyReady() {
+    return ARMY_ASSETS.every((n) => this.cache.has(n));
   }
 
   getLoadedSummary() {
@@ -1259,6 +1275,7 @@ export class GlbPieceManager {
 
   disposePiece(piece) {
     if (!piece) return;
+    disposeSkeletons(piece);
     const color = piece.userData?.color;
     const accentGroup = color && this.accentMats[color];
     const ownedAccentSet = new Set();
